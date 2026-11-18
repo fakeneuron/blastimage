@@ -271,6 +271,29 @@ describe('Sidebar accessible names (BI-035.3)', () => {
     expect(onLoadRound).not.toHaveBeenCalled();
   });
 
+  it('labels clip takes as clips in the round chip title (BI-085)', () => {
+    render(
+      <Sidebar
+        {...makeProps({
+          imagegenRoot: '/repo/imagegen',
+          availableRounds: [1, 2, 3, 4],
+          roundSummaries: [
+            { round: 1, generatedAt: '', taskCount: 1, imageCount: 0, clipCount: 2 },
+            { round: 2, generatedAt: '', taskCount: 1, imageCount: 0, clipCount: 1 },
+            { round: 3, generatedAt: '', taskCount: 2, imageCount: 3, clipCount: 1 },
+            { round: 4, generatedAt: '', taskCount: 0, imageCount: 0 },
+          ],
+        })}
+      />,
+    );
+
+    const title = (n: number) => screen.getByRole('button', { name: `View round r${n}` }).getAttribute('title');
+    expect(title(1)).toBe('r1 · 1 task · 2 clips');
+    expect(title(2)).toBe('r2 · 1 task · 1 clip');
+    expect(title(3)).toBe('r3 · 2 tasks · 3 images · 1 clip');
+    expect(title(4)).toBe('r4 · 0 tasks · 0 images');
+  });
+
   it('reloads the current round from disk on current-chip click (BI-056)', () => {
     const onSelectRound = vi.fn();
     const onLoadRound = vi.fn();

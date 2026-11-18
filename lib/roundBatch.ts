@@ -59,7 +59,10 @@ export interface RoundSummary {
   round: number;
   generatedAt: string;
   taskCount: number;
+  /** Still takes (every non-`.mp4` file). */
   imageCount: number;
+  /** `.mp4` clip takes (BI-085); omitted when the round has none. */
+  clipCount?: number;
 }
 
 /** Loose `batch.json` read for {@link RoundSummary}; never fails. */
@@ -71,10 +74,21 @@ export function summarizeRoundBatch(round: number, json: string): RoundSummary {
     const generatedAt = typeof raw.generatedAt === 'string' ? raw.generatedAt : '';
     const tasks = Array.isArray(raw.tasks) ? raw.tasks : [];
     let imageCount = 0;
+    let clipCount = 0;
     for (const entry of tasks) {
-      if (isRecord(entry) && Array.isArray(entry.images)) imageCount += entry.images.length;
+      if (!isRecord(entry) || !Array.isArray(entry.images)) continue;
+      for (const file of entry.images) {
+        if (typeof file === 'string' && mediaKindFromPath(file) === 'video') clipCount += 1;
+        else imageCount += 1;
+      }
     }
-    return { round, generatedAt, taskCount: tasks.length, imageCount };
+    return {
+      round,
+      generatedAt,
+      taskCount: tasks.length,
+      imageCount,
+      ...(clipCount > 0 && { clipCount }),
+    };
   } catch {
     return empty;
   }

@@ -175,6 +175,26 @@ describe('summarizeRoundBatch (BI-053.3)', () => {
     });
   });
 
+  it('counts .mp4 takes as clips, not images (BI-085)', () => {
+    const batch = (images: unknown[]) =>
+      JSON.stringify({ round: 3, generatedAt: '', tasks: [{ slug: 'a', name: 'A', prompt: '', images }] });
+
+    expect(summarizeRoundBatch(3, batch(['a-1.mp4', 'a-2.MP4']))).toEqual({
+      round: 3,
+      generatedAt: '',
+      taskCount: 1,
+      imageCount: 0,
+      clipCount: 2,
+    });
+    expect(summarizeRoundBatch(3, batch(['a-1.jpg', 'a-2.mp4', 7]))).toEqual({
+      round: 3,
+      generatedAt: '',
+      taskCount: 1,
+      imageCount: 2,
+      clipCount: 1,
+    });
+  });
+
   it('keeps the folder round and zeros counts when JSON is unusable', () => {
     expect(summarizeRoundBatch(4, '{')).toEqual({
       round: 4,

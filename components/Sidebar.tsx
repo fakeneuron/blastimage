@@ -279,8 +279,16 @@ export default function Sidebar({
               {availableRounds.map((n) => {
                 const summary = roundSummaries.find((s) => s.round === n);
                 const current = currentRound === n;
+                const clips = summary?.clipCount ?? 0;
                 const countTitle = summary
-                  ? `r${n} · ${summary.taskCount} task${summary.taskCount === 1 ? '' : 's'} · ${summary.imageCount} image${summary.imageCount === 1 ? '' : 's'}`
+                  ? [
+                      `r${n}`,
+                      `${summary.taskCount} task${summary.taskCount === 1 ? '' : 's'}`,
+                      ...(summary.imageCount > 0 || clips === 0
+                        ? [`${summary.imageCount} image${summary.imageCount === 1 ? '' : 's'}`]
+                        : []),
+                      ...(clips > 0 ? [`${clips} clip${clips === 1 ? '' : 's'}`] : []),
+                    ].join(' · ')
                   : `rounds/r${n}/batch.json`;
                 const title = current
                   ? `${countTitle} · Click again to reload from disk`

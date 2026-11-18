@@ -1,7 +1,8 @@
 /**
  * blastimage — list loadable rounds (BI-045)
  *
- * Round summaries (`round`, `generatedAt`, `taskCount`, `imageCount`) under
+ * Round summaries (`round`, `generatedAt`, `taskCount`, `imageCount`, and
+ * `clipCount` when the round has `.mp4` takes, BI-085) under
  * `rounds/` that carry a `batch.json`, ascending (BI-053.3).
  */
 
