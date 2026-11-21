@@ -41,5 +41,7 @@ Local Next.js application for coordinated AI image generation workflows. Users d
 <!-- grok-tasknotes:end -->
 
 <!-- arch-health:start -->
-**Repo map:** for a task that touches more than one module, fetch the latest `arch-health` artifact (`gh run download -n arch-health -D arch`) into the gitignored `arch/` and read `arch/<stack>/dep-graph.json` (Python: `pydeps-<package>.json`) before planning. It holds static imports only, so read it as a lower bound (`.github/workflows/arch-health.yml`, Fleet HQ NAT-602.2).
+## Repo map
+
+For a task that touches more than one module, fetch the latest `arch-health` artifact into the gitignored `arch/` by running `rm -rf arch && gh run download -n arch-health -D arch` from the repo root (`gh` refuses to overwrite an existing file) and read `arch/<stack>/dep-graph.json` (Python: `pydeps-<package>.json`) before planning. When there is no artifact (none run yet, or past its 30 days), plan from the source. It holds static imports only, so read it as a lower bound (`.github/workflows/arch-health.yml`, Fleet HQ NAT-602.2).
 <!-- arch-health:end -->
