@@ -16,6 +16,7 @@ See [.flaitron/core/SPEC.md](core/SPEC.md) for the canonical workflow contract.
 
 ## Low
 - [ ] **BI-082** [light] | cf-account-pin-and-mail — From natabula fleet audit 2026-11-05 (@397b732; natabula FLEET-CLOUDFLARE graded 2026-10-27, re-confirmed 2026-11-01): DEPLOY-014.6 fixed the apex route, `www`, HTTPS, `workers_dev` and `preview_urls`, but not two cells. Pin `account_id` in the wrangler config, and enable Email Routing with the fleet aliases (or record why the zone takes no mail).
+- [ ] **BI-089** [light] | folder-export-busy-state — From BI-088: the staggered Folder fallback runs ~1 s per file with no busy state; a project switch mid-export lands its `setError` on the wrong project.
 
 ## Future Opportunities
 
