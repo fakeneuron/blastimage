@@ -50,15 +50,20 @@ function makeApproved(id: string, overrides: Partial<ApprovedImage> = {}): Appro
 
 interface GalleryOptions {
   approved?: ApprovedImage[];
+  exportBusy?: boolean;
 }
 
-function markup({ approved = [] }: GalleryOptions, spies: ReturnType<typeof makeSpies>) {
+function markup(
+  { approved = [], exportBusy = false }: GalleryOptions,
+  spies: ReturnType<typeof makeSpies>,
+) {
   return (
     <ImagegenProvider>
       <GalleryPanel
         approved={approved}
         onExportAll={spies.onExportAll}
         onExportToFolder={spies.onExportToFolder}
+        exportBusy={exportBusy}
         onExportReviewSheet={spies.onExportReviewSheet}
       />
     </ImagegenProvider>
@@ -109,6 +114,19 @@ describe('GalleryPanel — export group (BI-008 / BI-021.2 / BI-021.4)', () => {
     expect(screen.getByRole('button', { name: 'Folder' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Sheet' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'JSON' })).toBeTruthy();
+  });
+
+  it('disables the Folder button and marks it busy while the export runs (BI-089)', async () => {
+    const { onExportToFolder } = await renderGallery({
+      approved: [makeApproved('i1')],
+      exportBusy: true,
+    });
+
+    const busy = screen.getByRole<HTMLButtonElement>('button', { name: 'Folder' });
+    expect(busy.disabled).toBe(true);
+    expect(busy.getAttribute('aria-busy')).toBe('true');
+    fireEvent.click(busy);
+    expect(onExportToFolder).not.toHaveBeenCalled();
   });
 
   it('reports Folder export', async () => {

@@ -109,6 +109,7 @@ function makeWorkspace(overrides: Partial<UseWorkspace> = {}): UseWorkspace {
     exportSession: () => {},
     exportAll: () => {},
     exportToFolder: async () => {},
+    folderExporting: false,
     exportReviewSheet: async () => {},
     generationAvailable: false,
     imagegenLinked: true,

@@ -23,6 +23,12 @@ interface GalleryPanelProps {
   approved: ApprovedImage[];
   onExportAll: () => void;
   onExportToFolder: () => void;
+  /**
+   * The Folder export's download fallback is still saving files (BI-089). Shown
+   * as a pulse, not a longer label: the rail header has no spare width, so any
+   * text wider than "Folder" clips the JSON button.
+   */
+  exportBusy?: boolean;
   onExportReviewSheet: () => void;
 }
 
@@ -55,6 +61,7 @@ export default function GalleryPanel({
   approved,
   onExportAll,
   onExportToFolder,
+  exportBusy = false,
   onExportReviewSheet,
 }: GalleryPanelProps) {
   // Per-image download resolves bytes through the same seam as export (BI-029.2).
@@ -80,8 +87,10 @@ export default function GalleryPanel({
         </span>
         <div className="flex items-center gap-1">
           <button
-            className="rounded border border-black/15 px-2 py-0.5 text-xs hover:bg-black/5 dark:border-white/15 dark:hover:bg-white/10"
+            className="rounded border border-black/15 px-2 py-0.5 text-xs hover:bg-black/5 disabled:cursor-wait disabled:opacity-60 aria-busy:animate-pulse dark:border-white/15 dark:hover:bg-white/10"
             onClick={onExportToFolder}
+            disabled={exportBusy}
+            aria-busy={exportBusy}
             title="Write approved images + manifest.json into a folder (downloads individually on browsers without folder access)"
           >
             Folder

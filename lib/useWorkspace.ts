@@ -327,6 +327,11 @@ export interface UseWorkspace {
    */
   exportToFolder: () => Promise<void>;
   /**
+   * True while the Folder export's download fallback is still saving files
+   * (about a second apiece, BI-088), so the Folder button can say so (BI-089).
+   */
+  folderExporting: boolean;
+  /**
    * Downloads a self-contained static `review.html` (BI-021.4) — embedded image
    * thumbnails plus prompt/rating/provenance from the manifest — for the
    * repo-durable house-style/consistency pass. Images that can't be fetched
@@ -408,6 +413,8 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
 
   // True while the Folder export's download fallback is still clicking (BI-088).
   const bundleDownloadingRef = useRef(false);
+  // The same fact as render state, so the Folder button can show it (BI-089).
+  const [folderExporting, setFolderExporting] = useState(false);
 
   // Probe for the Grok Imagine bridge (BI-031.2). The agent installs it at an
   // arbitrary moment — BI-013 installs it *before* triggering generate, often
@@ -1066,19 +1073,26 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
 
   async function exportToFolder(): Promise<void> {
     if (!session) return;
-    const manifest = buildExportManifest(session);
+    const project = session;
+    // The export outlives a project switch (the picker, the fetches and the
+    // ~1 s stagger all await), so its outcome only belongs on the project it
+    // started from (BI-089).
+    const stillOpen = () => sessionRef.current?.id === project.id;
+    const manifest = buildExportManifest(project);
     const total = manifest.approved.length;
     if (supportsDirectoryPicker()) {
       const result = await exportManifestToFolder(manifest, imagegen.resolveBlob);
       if (result.status === 'cancelled') return;
       if (result.status === 'error') {
-        setError(result.error);
+        if (stillOpen()) setError(result.error);
         return;
       }
       if (result.failedImages > 0) {
-        setError(
-          `Exported the manifest and ${result.images} of ${total} images; ${result.failedImages} could not be fetched.`,
-        );
+        if (stillOpen()) {
+          setError(
+            `Exported the manifest and ${result.images} of ${total} images; ${result.failedImages} could not be fetched.`,
+          );
+        }
         return;
       }
     } else {
@@ -1086,20 +1100,24 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
       // that window would interleave a duplicate download loop, so ignore it.
       if (bundleDownloadingRef.current) return;
       bundleDownloadingRef.current = true;
+      setFolderExporting(true);
       let failed: number;
       try {
         failed = await downloadManifestBundle(manifest, imagegen.resolveBlob);
       } finally {
         bundleDownloadingRef.current = false;
+        setFolderExporting(false);
       }
       if (failed > 0) {
-        setError(
-          `Downloaded the manifest and ${total - failed} of ${total} images; ${failed} could not be fetched.`,
-        );
+        if (stillOpen()) {
+          setError(
+            `Downloaded the manifest and ${total - failed} of ${total} images; ${failed} could not be fetched.`,
+          );
+        }
         return;
       }
     }
-    setError(null);
+    if (stillOpen()) setError(null);
   }
 
   async function exportReviewSheet(): Promise<void> {
@@ -1266,6 +1284,7 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
     exportSession,
     exportAll,
     exportToFolder,
+    folderExporting,
     exportReviewSheet,
     generationAvailable,
     imagegenLinked: imagegen.linked,

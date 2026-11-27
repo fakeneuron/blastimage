@@ -210,6 +210,120 @@ describe('exportToFolder() download fallback (BI-088)', () => {
   });
 });
 
+describe('exportToFolder() busy state and project switch (BI-089)', () => {
+  const STAMP = '2026-06-16T00:00:00.000Z';
+  // One approved image whose bytes can't be fetched, so a finished export has an error to report.
+  const backup = {
+    id: 'export-sess',
+    name: 'Export Site',
+    schemaVersion: SCHEMA_VERSION,
+    createdAt: STAMP,
+    updatedAt: STAMP,
+    refLibrary: [],
+    tasks: [
+      {
+        id: 'export-task',
+        name: 'Hero',
+        basePrompt: 'a hero',
+        activeRefImageIds: [],
+        createdAt: STAMP,
+        updatedAt: STAMP,
+        iterations: [
+          {
+            id: 'export-iter',
+            index: 0,
+            prompt: 'a hero',
+            refImageIds: [],
+            primaryRefImageId: null,
+            createdAt: STAMP,
+            images: [
+              {
+                id: 'export-img',
+                url: 'data:image/png;base64,gone',
+                prompt: 'a hero',
+                status: 'ready',
+                decision: 'approved',
+                rating: 0,
+                feedback: null,
+                createdAt: STAMP,
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+
+  /**
+   * Opens the backup and starts a Folder export held at its first await: the
+   * picker when `picker` is set, else the one image fetch behind the download
+   * fallback. `settle` releases it as a failure or, for the fallback, a success.
+   */
+  async function startHeldExport({ picker = false } = {}) {
+    const hook = renderHook(() => useWorkspace());
+    await waitFor(() => expect(hook.result.current.ready).toBe(true));
+    await act(async () => hook.result.current.importSessionBackup(JSON.stringify(backup)));
+    let settle!: (outcome: 'fail' | 'ok') => void;
+    const gate = new Promise<Response>((resolve, reject) => {
+      settle = (outcome) =>
+        outcome === 'fail'
+          ? reject(new Error('gone'))
+          : resolve({ blob: async () => new Blob(['bytes']) } as Response);
+    });
+    if (picker) vi.stubGlobal('showDirectoryPicker', vi.fn(() => gate));
+    else vi.stubGlobal('fetch', vi.fn(() => gate));
+    vi.stubGlobal('URL', { createObjectURL: vi.fn(() => 'blob:x'), revokeObjectURL: vi.fn() });
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    let done!: Promise<void>;
+    await act(async () => {
+      done = hook.result.current.exportToFolder();
+    });
+    return { ...hook, settle, done };
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('reports folderExporting while the fallback runs, and clears it after', async () => {
+    const { result, settle, done } = await startHeldExport();
+    expect(result.current.folderExporting).toBe(true);
+
+    await act(async () => {
+      settle('fail');
+      await done;
+    });
+
+    expect(result.current.folderExporting).toBe(false);
+    // Same project still open: its shortfall message lands.
+    expect(result.current.error).toMatch(/0 of 1 images; 1 could not be fetched/);
+  });
+
+  it.each([
+    { name: 'a fallback shortfall', picker: false, outcome: 'fail' as const },
+    { name: 'a clean fallback finish', picker: false, outcome: 'ok' as const },
+    { name: 'a picker error', picker: true, outcome: 'fail' as const },
+  ])('leaves the open project\'s error alone after $name mid-export', async ({ picker, outcome }) => {
+    const { result, settle, done } = await startHeldExport({ picker });
+
+    await act(async () => result.current.createSession('Other'));
+    expect(result.current.session!.name).toBe('Other');
+    // Give the project the user switched to an error of its own.
+    await act(async () => result.current.importSessionBackup('not json'));
+    const own = result.current.error;
+    expect(own).toBeTruthy();
+
+    await act(async () => {
+      settle(outcome);
+      await done;
+    });
+
+    expect(result.current.folderExporting).toBe(false);
+    expect(result.current.error).toBe(own);
+  });
+});
+
 describe('generationAvailable (BI-031.2)', () => {
   it('is false while no Grok Imagine bridge is installed', async () => {
     const { result } = renderHook(() => useWorkspace());

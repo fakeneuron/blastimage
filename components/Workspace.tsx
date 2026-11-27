@@ -233,6 +233,7 @@ function WorkspaceInner() {
           onExportToFolder={() => {
             void ws.exportToFolder();
           }}
+          exportBusy={ws.folderExporting}
           onExportReviewSheet={() => {
             void ws.exportReviewSheet();
           }}
