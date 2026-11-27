@@ -10,15 +10,8 @@ See [.flaitron/core/SPEC.md](core/SPEC.md) for the canonical workflow contract.
 
 ## Medium
 
-- [ ] **BI-EPIC-078** [heavy]🧠 | video-support — Batch-generate 16:9 MP4 promo clips beside still batches, reusing the round/review/export pipeline (new `/blast-animate` skill, media-aware review, MP4 export + manifest). Related cloutomaton CORE-EPIC-054.
-  - [x] **BI-078.1** [heavy]🧠 | video-support discovery — Completed 2026-11-12.
-  - [x] **BI-078.2** [moderate]🧩 [unattended] | video-round-contract — Completed 2026-11-12.
-  - [x] **BI-078.3** [moderate]🧩 [unattended] | file-route-video — Completed 2026-11-12.
-  - [x] **BI-078.4** [heavy]🧠 | media-aware-review — Completed 2026-11-12.
-  - [x] **BI-078.5** [moderate]🧩 | video-export — Completed 2026-11-13.
-  - [x] **BI-078.6** [moderate]🧩 | blast-animate-skill — Completed 2026-11-26.
-  - [ ] **BI-078.N** [heavy]🧠 | video-support audit — Final-subtask audit per SPEC/epic.md.
 - [ ] **BI-081** [light] | landing-hsts-promotion — From BI-077: step the apex's host-only HSTS in `landing/public/_headers` 300 → 86400 → 31536000 per natabula NAT-478 §"HSTS scope", one rung per deploy, each only after the previous rung's full max-age has elapsed; before each rung record dated `curl -sI` evidence for the apex, a 404 path, `http://` → `https://`, and www → apex. Never add `includeSubDomains`/`preload` here.
+- [ ] **BI-087** [light] | first-clip-app-review — From BI-078.N, operator step: re-link `blastimage-test/imagegen`, ↻ Refresh rounds, and review the first real `/blast-animate` round (r1, three 1280×720 6 s takes). Approve one, export with Folder, and confirm the `.mp4` plays and its `manifest.json` entry carries `mediaKind`, `posterUrl` and `durationSeconds`. If anything breaks, file a fix.
 
 
 ## Low
@@ -30,6 +23,14 @@ See [.flaitron/core/SPEC.md](core/SPEC.md) for the canonical workflow contract.
 
 ## Completed
 
+- [x] **BI-EPIC-078** [heavy]🧠 | video-support — Completed 2026-11-26.
+  - [x] **BI-078.1** [heavy]🧠 | video-support discovery — Completed 2026-11-12.
+  - [x] **BI-078.2** [moderate]🧩 [unattended] | video-round-contract — Completed 2026-11-12.
+  - [x] **BI-078.3** [moderate]🧩 [unattended] | file-route-video — Completed 2026-11-12.
+  - [x] **BI-078.4** [heavy]🧠 | media-aware-review — Completed 2026-11-12.
+  - [x] **BI-078.5** [moderate]🧩 | video-export — Completed 2026-11-13.
+  - [x] **BI-078.6** [moderate]🧩 | blast-animate-skill — Completed 2026-11-26.
+  - [x] **BI-078.N** [heavy]🧠 | video-support audit — Completed 2026-11-26.
 - [x] **BI-085** [light] | round-chip-clip-label — Completed 2026-11-17.
 - [x] **BI-079** [light] [unattended] | seo-intent — Completed 2026-11-15.
 - [x] **BI-084** [light] | ci-coverage-last-green — Completed 2026-11-15.

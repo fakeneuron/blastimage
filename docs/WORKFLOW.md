@@ -6,7 +6,7 @@ work in and the in-app affordance to reach for at each stage.
 
 It complements the other docs rather than repeating them:
 
-- [`README.md`](../README.md) — the 6-step feature overview (quick scan).
+- [`README.md`](../README.md) — the 7-step feature overview (quick scan).
 - [`docs/USAGE.md`](USAGE.md) — prompt-writing and reference-image **craft**.
 - [`docs/ADOPT.md`](ADOPT.md) — submodule **setup** and the `imagegen/` repo layout.
 - [`docs/REVIEW-LOOP.md`](REVIEW-LOOP.md) — terminal-generate / frontend-review loop (adopter SSOT).
@@ -101,6 +101,17 @@ calling in-browser generation. Iteration-prompt craft (append vs. overhaul):
 In the terminal, run **`/blast-iterate`** to read `selection.json` and write the
 next round under `imagegen/rounds/r<N+1>/`. **↻ Refresh rounds** in blastimage
 picks up the new round, then loop back to step 6 until the task has an image worth approving.
+
+**Clips (optional).** Once a task has an approved 16:9 still, run
+**`/blast-animate`** to turn it into a clip round of 3 MP4 takes under
+`imagegen/rounds/r<N>/`. Its motion prompt comes from
+`prompts/<task-name>.motion.txt` when that file exists. Review clips as in
+step 6: cards play on hover and the lightbox has controls. Iterate on a clip
+writes the refined motion prompt to `selection.json` for
+**`/blast-animate --round N`**, which re-animates the same still
+(`/blast-iterate` refuses clip rounds). An approved clip lands in `approved/`
+beside its still and exports as `.mp4` in step 8. Details:
+[`docs/ADOPT.md`](ADOPT.md) §5.1 and [`docs/REVIEW-LOOP.md`](REVIEW-LOOP.md) §3.
 
 ### 8. Export
 
