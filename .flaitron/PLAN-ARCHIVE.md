@@ -2,6 +2,46 @@
 
 Closed rows moved verbatim from [PLAN.md](PLAN.md) per [Completed rotation](core/SPEC/plan-filing.md#-completed-rotation).
 
+## Completed 2026-10
+
+- [x] **TEST-EPIC-012** [medium]🧩 | test-reach — Completed 2026-10-18.
+  - [x] **TEST-012.2** [medium]🧩 [unattended] | webkit-e2e — Completed 2026-10-18.
+  - [x] **TEST-012.3** [light]🔧 [unattended] | route-handler-tests — Completed 2026-10-18.
+  - [x] **TEST-012.N** [medium]🧩 [unattended] | test-reach audit — Completed 2026-10-18.
+
+- [x] **DEPLOY-013** [light] [unattended] | landing-ci — Completed 2026-10-18.
+
+- [x] **DEPLOY-012** [light] [unattended] | personal-config-audit — Completed 2026-10-17.
+
+- [x] **DEPLOY-011** [medium]🧩 | landing-page — Completed 2026-10-17.
+
+- [x] **CORE-012** [medium] | brand-chamber-reference — Completed 2026-10-17.
+
+- [x] **BI-EPIC-067** [medium]🧩 | sidebar-split — Completed 2026-10-16.
+  - [x] **BI-067.2** [light]🔧 | sidebar-pin-draft — Completed 2026-10-15.
+  - [x] **BI-067.3** [medium]🧩 | sidebar-draft-input — Completed 2026-10-15.
+  - [x] **BI-067.4** [medium]🧩 | sidebar-project-menu — Completed 2026-10-16.
+  - [x] **BI-067.N** [medium]🧩 | sidebar-split audit — Completed 2026-10-16.
+
+- [x] **CORE-011** [heavy] | brand-pilot-manifest — Completed 2026-10-14.
+
+- [x] **DEPLOY-EPIC-010** [light]🔧 | gates-green — Completed 2026-10-08.
+  - [x] **DEPLOY-010.2** [light]🔧 [unattended] | runtime-advisories — Completed 2026-10-08.
+  - [x] **DEPLOY-010.3** [light]🔧 [unattended] | setup-node-align — Completed 2026-10-08.
+  - [x] **DEPLOY-010.4** [light]🔧 [unattended] | readme-doctrine-pointer — Completed 2026-10-08.
+  - [x] **DEPLOY-010.5** [light]🔧 | push-and-ci-green — Completed 2026-10-08.
+  - [x] **DEPLOY-010.N** [light]🔧 [unattended] | gates-green audit — Completed 2026-10-08.
+
+- [x] **CORE-010** [light]🔧 | ci-setup-node-pin — Completed 2026-10-08.
+
+- [x] **BI-066** [light] | docs-layering — Completed 2026-10-07.
+
+- [x] **TEST-011** [light] | e2e-report-artifact — Completed 2026-10-07.
+
+- [x] **TEST-010** [light] | playwright-spine — Completed 2026-10-07.
+
+- [x] **CORE-009** [medium] | flaitron rename review — Completed 2026-10-05.
+
 ## Completed 2026-09
 
 - [x] **TEST-009** [light]🔧 | playwright-exact-pin — Completed 2026-09-24.
@@ -86,6 +126,12 @@ Closed rows moved verbatim from [PLAN.md](PLAN.md) per [Completed rotation](core
   - [x] **BI-058.2** [light]🔧 [unattended] | loopback-bind-scripts — Completed 2026-09-24.
   - [x] **BI-058.3** [light]🔧 [unattended] | guard-threat-model-doc — Completed 2026-09-24.
   - [x] **BI-058.N** [light]🔧 | loopback-bind audit — Completed 2026-09-24.
+
+- [x] **CORE-7** [light]🔧 [unattended] | shared-result-and-strings — Completed 2026-09-25.
+
+- [x] **BI-065** [light]🔧 [unattended] | orphan-sweep — Completed 2026-09-25.
+
+- [x] **BI-064** [light]🔧 [unattended] | adopter-docs-disk-era — Completed 2026-09-25.
 
 ## Completed 2026-08
 
