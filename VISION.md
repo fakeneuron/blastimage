@@ -25,7 +25,7 @@ Generation is real Grok Imagine — not mocked. Two mutually exclusive modes shi
 
 | Mode | Where generation runs | Frontend role | Contract |
 |---|---|---|---|
-| **Adopter** | Terminal Grok Build session (`/blast-generate`, `/blast-iterate`) | Viewer / selector / prompt editor only | [`docs/REVIEW-LOOP.md`](docs/REVIEW-LOOP.md) |
+| **Adopter** | Terminal Grok Build session (`/blast-generate`, `/blast-iterate`, `/blast-animate`) | Viewer / selector / prompt editor only | [`docs/REVIEW-LOOP.md`](docs/REVIEW-LOOP.md) |
 | **In-app** | Inside a Grok Build session with the provider bridge wired (`globalThis.__grokImagineProvider`) | Full generate → review → iterate loop in-browser | [`docs/GROK-AGENT.md`](docs/GROK-AGENT.md) |
 
 A plain browser tab (including a submodule adopter's default tab) has no provider bridge, so in-app Generate stays disabled. Adopter installs use the terminal loop instead — see [`docs/ADOPT.md`](docs/ADOPT.md) §5.1.

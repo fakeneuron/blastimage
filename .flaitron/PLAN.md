@@ -16,7 +16,7 @@ See [.flaitron/core/SPEC.md](core/SPEC.md) for the canonical workflow contract.
   - [x] **BI-078.3** [moderate]🧩 [unattended] | file-route-video — Completed 2026-11-12.
   - [x] **BI-078.4** [heavy]🧠 | media-aware-review — Completed 2026-11-12.
   - [x] **BI-078.5** [moderate]🧩 | video-export — Completed 2026-11-13.
-  - [ ] **BI-078.6** [moderate]🧩 | blast-animate-skill — New `.grok/skills/blast-animate/SKILL.md`: source still from `approved/`, `reference_to_video` with both frame pins, 3 takes, encode and `ffprobe` check per natabula STACK-TENDENCIES §"Promo clips", subscription-pool-only guard, re-animate from a clip-round `selection.json`. `/blast-iterate` refuses clip rounds. ADOPT §5.1 and §7. Ends with an attended first run in Grok Build recording time per take and usage. Decisions in [[BI-078.1]].
+  - [x] **BI-078.6** [moderate]🧩 | blast-animate-skill — Completed 2026-11-26.
   - [ ] **BI-078.N** [heavy]🧠 | video-support audit — Final-subtask audit per SPEC/epic.md.
 - [ ] **BI-081** [light] | landing-hsts-promotion — From BI-077: step the apex's host-only HSTS in `landing/public/_headers` 300 → 86400 → 31536000 per natabula NAT-478 §"HSTS scope", one rung per deploy, each only after the previous rung's full max-age has elapsed; before each rung record dated `curl -sI` evidence for the apex, a 404 path, `http://` → `https://`, and www → apex. Never add `includeSubDomains`/`preload` here.
 

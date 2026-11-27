@@ -122,21 +122,39 @@ name**, and never print its value:
 
 ## 4. Generate takes
 
-For each plan, make **`TERMINAL_CLIP_TAKES` (3) separate** calls (no `n`):
+For each plan, make **`TERMINAL_CLIP_TAKES` (3) separate** calls (no `n`).
+**Every `reference_to_video` call in the round is serial**, across plans as well
+as within one: wait for each call to return before sending the next. The video
+model is rate-limited (2 requests/s), and parallel takes drew an HTTP 429 on the
+first run.
 
 | Field | Value |
 |---|---|
 | Tool | `reference_to_video` (not `image_to_video`) |
-| Model | `grok-imagine-video-1.5` (the lite model cannot pin frames) |
+| Model | `grok-imagine-video-1.5` (the lite model cannot pin frames). The live tool takes no model argument, so pass one only if the tool accepts it. Record the model the tool reports (§6) |
 | `first_frame` | absolute path to `imagegen/<ref>` |
 | `last_frame` | the **same** still, so the clip loops |
-| Prompt | the motion prompt |
-| Duration | `D` (§3) |
-| Resolution | 720p; the ratio follows the still (16:9) |
+| `prompt` | the motion prompt |
+| `duration` | `D` (§3) |
+| `aspect_ratio` | `16:9` (pass it; do not rely on the default) |
+| `resolution_name` | `720p` |
 
-Save each raw result to `<RAW>/<slug>-00K.mp4` (K = 1..3). If the tool's
-parameter names differ from the table, use the tool's own names and tell the
-operator so the skill can be corrected.
+Save each raw result to `<RAW>/<slug>-00K.mp4` (K = 1..3). The table uses the
+live tool's names as of the first run (2026-11-13). If they differ, use the
+tool's own names and tell the operator so the skill can be corrected.
+
+**Model check.** When a result or error names the model, note it. If it names a
+model other than `grok-imagine-video-1.5` (e.g. the lite model), the frames are
+not pinned: stop the round and report it rather than keep the takes.
+
+**HTTP 429.** Read the error body first. When it names a **quota, credits or
+usage** limit, treat it as the pool running out (below). When it names a
+**rate limit** (requests per second), it costs nothing to retry. Grok may resend
+the call on its own; count only the 429s that reach you. On the first one,
+wait about 5 s (or `Retry-After`, when given) and retry that call **once**. A
+second 429 marks the take missing. After any 429, wait the same delay before
+the next call. Two takes in a row missing to 429s → stop the round and report
+it as rate-limited, not as generation gaps.
 
 Moderation block or a pool-exhausted error → record the take as missing and
 continue only if the pool allows; never retry by paying.
@@ -198,7 +216,10 @@ Build with `buildRoundBatch()` + `serializeRoundBatch()`. Each plan carries
 ```
 
 A task with no passing take is left out of `batch.json` and reported.
-`durationSeconds` is `D`, the `-t` used.
+`durationSeconds` is `D`, the `-t` used. `model` is the model the tool reported
+(§4 model check). When nothing named it, still write `grok-imagine-video-1.5`,
+the frame-pinning model `reference_to_video` serves, and say in the hand-off
+that it was not confirmed.
 
 ## 7. Hand off
 

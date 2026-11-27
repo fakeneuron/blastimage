@@ -50,6 +50,7 @@ blastimage is the viewer/selector — the browser never generates. Full contract
 4. **Review & iterate** — keep/approve/discard, rate, edit prompts; iterate writes `selection.json` (not in-browser generation). Click any thumbnail to view it full-size (← / → step through the round; K / D / A decide and 0–5 rate without leaving it). Renaming a loaded task changes the `slug` joining it to the files on disk, so the app confirms first — keep `imagegen/tasks.json` in step if you accept. Deleting one breaks the same join: the app names what stays behind in your repo (approved copies, the task's `selection.json` entry, the round images) and offers to clear the first two for you — the `rounds/` files are never touched, and the task returns on the next load until you remove it from `imagegen/tasks.json`.
 5. **Next round** — `/blast-iterate` reads `selection.json` and writes the next round; repeat until satisfied.
 6. **Export** — approved images land in `imagegen/approved/`; promote to your site assets.
+7. **Animate (optional)** — `/blast-animate` turns approved 16:9 stills into a round of 3 MP4 clip takes, reviewed the same way; `/blast-animate --round N` re-animates from that round's `selection.json`.
 
 Install terminal skills from the submodule: [`docs/ADOPT.md`](docs/ADOPT.md) §5.1.
 
