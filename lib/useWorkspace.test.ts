@@ -185,6 +185,31 @@ describe('generateAll() (BI-015)', () => {
   });
 });
 
+describe('exportToFolder() download fallback (BI-088)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('ignores a second click while the staggered downloads are still running', async () => {
+    const { result } = renderHook(() => useWorkspace());
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    const clicked: string[] = [];
+    vi.stubGlobal('URL', { createObjectURL: vi.fn(() => 'blob:x'), revokeObjectURL: vi.fn() });
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      clicked.push(this.download);
+    });
+
+    await act(async () => {
+      await Promise.all([result.current.exportToFolder(), result.current.exportToFolder()]);
+    });
+
+    expect(clicked).toEqual(['manifest.json']);
+  });
+});
+
 describe('generationAvailable (BI-031.2)', () => {
   it('is false while no Grok Imagine bridge is installed', async () => {
     const { result } = renderHook(() => useWorkspace());

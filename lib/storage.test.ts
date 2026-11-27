@@ -558,10 +558,37 @@ describe('downloadManifestBundle', () => {
     const failed = await downloadManifestBundle(
       makeManifest([{ taskName: 'Ok' }, { taskName: 'Bad' }]),
       fetchResolver,
+      0,
     );
 
     expect(failed).toBe(1);
     expect(created).toEqual(['manifest.json', 'ok-image0ab.png']);
+  });
+
+  it('spaces the clicks and revokes each object URL only later (BI-088)', async () => {
+    vi.useFakeTimers();
+    try {
+      const { names, revoke } = captureDownloads();
+      const done = downloadManifestBundle(makeImagegenManifest(), linkedResolver(), 1000);
+
+      await vi.advanceTimersByTimeAsync(0);
+      expect(names).toEqual(['manifest.json']);
+      await vi.advanceTimersByTimeAsync(999);
+      expect(names).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(names).toEqual(['manifest.json', 'hero-banner-aaaaaaaa.png']);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(await done).toBe(0);
+      expect(names).toHaveLength(3);
+
+      // The last click landed at 2000 ms; its revoke is due at 42 000 ms.
+      await vi.advanceTimersByTimeAsync(39_999);
+      expect(revoke).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(revoke).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -622,19 +649,20 @@ function linkedResolver(files = IMAGEGEN_FILES): ImageBlobResolver {
 function captureDownloads() {
   const names: string[] = [];
   const blobs: Blob[] = [];
+  const revoke = vi.fn();
   vi.stubGlobal('URL', {
     createObjectURL: vi.fn((blob: Blob) => {
       blobs.push(blob);
       return 'blob:x';
     }),
-    revokeObjectURL: vi.fn(),
+    revokeObjectURL: revoke,
   });
   vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
     this: HTMLAnchorElement,
   ) {
     names.push(this.download);
   });
-  return { names, blobs };
+  return { names, blobs, revoke };
 }
 
 describe('exports with imagegen: URLs', () => {
@@ -658,7 +686,7 @@ describe('exports with imagegen: URLs', () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
 
-    const failed = await downloadManifestBundle(makeImagegenManifest(), linkedResolver());
+    const failed = await downloadManifestBundle(makeImagegenManifest(), linkedResolver(), 0);
 
     expect(failed).toBe(0);
     expect(names).toEqual(['manifest.json', 'hero-banner-aaaaaaaa.png', 'about-image1ab.jpg']);
@@ -699,7 +727,7 @@ describe('exports with imagegen: URLs', () => {
     ]);
 
     const { names, blobs } = captureDownloads();
-    expect(await downloadManifestBundle(manifest, linkedResolver(files))).toBe(0);
+    expect(await downloadManifestBundle(manifest, linkedResolver(files), 0)).toBe(0);
     expect(names).toEqual(['manifest.json', 'hero-banner-cccccccc.mp4', 'no-poster-dddddddd.mp4']);
     expect(await blobs[1]!.text()).toBe('mp4-bytes');
 

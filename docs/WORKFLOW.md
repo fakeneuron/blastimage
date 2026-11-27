@@ -123,8 +123,9 @@ the provenance around them. From the Gallery panel:
   copy of every approved image into a directory you pick, in one gesture. Point
   it at **`imagegen/export/`**, not `approved/`: the export names its copies
   `<task-slug>-<id8>.<ext>`, so aiming it at `approved/` would put a second copy
-  of every image there. On browsers without folder access it falls
-  back to downloading each file individually.
+  of every image there. On browsers without folder access (Safari) it falls
+  back to downloading each file individually, about a second apart; allow
+  multiple downloads if the browser asks (BI-088).
 - **JSON** — downloads the provenance manifest on its own.
 - **Sheet** — downloads a self-contained `review.html` (embedded thumbnails +
   prompt, rating, and provenance per image) for the consistency pass in step 10.

@@ -406,6 +406,9 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
   const sessionRef = useRef<Session | null>(null);
   sessionRef.current = session;
 
+  // True while the Folder export's download fallback is still clicking (BI-088).
+  const bundleDownloadingRef = useRef(false);
+
   // Probe for the Grok Imagine bridge (BI-031.2). The agent installs it at an
   // arbitrary moment — BI-013 installs it *before* triggering generate, often
   // after the page has loaded — so a mount-only snapshot would leave the
@@ -1079,7 +1082,16 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
         return;
       }
     } else {
-      const failed = await downloadManifestBundle(manifest, imagegen.resolveBlob);
+      // The staggered fallback runs ~1 s per file (BI-088); a second click in
+      // that window would interleave a duplicate download loop, so ignore it.
+      if (bundleDownloadingRef.current) return;
+      bundleDownloadingRef.current = true;
+      let failed: number;
+      try {
+        failed = await downloadManifestBundle(manifest, imagegen.resolveBlob);
+      } finally {
+        bundleDownloadingRef.current = false;
+      }
       if (failed > 0) {
         setError(
           `Downloaded the manifest and ${total - failed} of ${total} images; ${failed} could not be fetched.`,

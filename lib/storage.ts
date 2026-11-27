@@ -262,6 +262,10 @@ export function slugify(name: string): string {
  * Triggers a browser download of a blob via a temporary object-URL anchor.
  * No-op outside the browser. Shared by the session backup, the manifest
  * export (useWorkspace.exportAll), and the gallery image download.
+ *
+ * The object URL is revoked after {@link REVOKE_DELAY_MS}, not straight after
+ * `click()`: the download reads the URL asynchronously, and Safari can lose a
+ * file whose URL is already gone (BI-088).
  */
 export function downloadBlob(blob: Blob, filename: string): void {
   if (typeof document === 'undefined') return;
@@ -272,8 +276,11 @@ export function downloadBlob(blob: Blob, filename: string): void {
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), REVOKE_DELAY_MS);
 }
+
+/** How long a download's object URL outlives its click (FileSaver.js uses the same 40 s). */
+const REVOKE_DELAY_MS = 40_000;
 
 /**
  * File extension (no dot) for an approved file's mime type — images plus the
@@ -508,15 +515,26 @@ export async function exportManifestToFolder(
  * Fallback for browsers without the directory picker: downloads `manifest.json`
  * and each approved image as separate files via the existing download path.
  * Returns the count of images that could not be resolved (still downloads the rest).
+ *
+ * The clicks are spaced `gapMs` apart. Safari keeps only the last of several
+ * downloads fired in one go, which lost `manifest.json` (BI-088). Only tests
+ * pass 0: in a browser, 0 brings back the back-to-back clicks Safari drops.
  */
 export async function downloadManifestBundle(
   manifest: ExportManifest,
   resolveBlob: ImageBlobResolver,
+  gapMs = BUNDLE_DOWNLOAD_GAP_MS,
 ): Promise<number> {
   const { files, failed } = await gatherExportFiles(manifest, resolveBlob);
-  for (const file of files) downloadBlob(file.blob, file.name);
+  for (const [i, file] of files.entries()) {
+    if (i > 0) await new Promise((resolve) => setTimeout(resolve, gapMs));
+    downloadBlob(file.blob, file.name);
+  }
   return failed;
 }
+
+/** Pause between the download fallback's clicks (BI-088). */
+const BUNDLE_DOWNLOAD_GAP_MS = 1000;
 
 // ─────────────────────────────────────────────────────────────────────────
 // Task-import builder (BI-021.3)

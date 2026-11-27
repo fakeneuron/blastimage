@@ -11,7 +11,6 @@ See [.flaitron/core/SPEC.md](core/SPEC.md) for the canonical workflow contract.
 ## Medium
 
 - [ ] **BI-081** [light] | landing-hsts-promotion — From BI-077: step the apex's host-only HSTS in `landing/public/_headers` 300 → 86400 → 31536000 per natabula NAT-478 §"HSTS scope", one rung per deploy, each only after the previous rung's full max-age has elapsed; before each rung record dated `curl -sI` evidence for the apex, a 404 path, `http://` → `https://`, and www → apex. Never add `includeSubDomains`/`preload` here.
-- [ ] **BI-088** [moderate] | safari-export-manifest — From BI-087: in real Safari the Folder export fallback (`downloadManifestBundle`, `lib/storage.ts`) saves only the `.mp4`, never `manifest.json`; `e2e/clip-export.spec.ts` passes on Playwright chromium and webkit. Suspect back-to-back `downloadBlob` clicks plus the immediate revoke. Stagger and defer the revoke, or zip; confirm in real Safari.
 
 
 ## Low
@@ -24,6 +23,7 @@ See [.flaitron/core/SPEC.md](core/SPEC.md) for the canonical workflow contract.
 
 ## Completed
 
+- [x] **BI-088** [moderate] | safari-export-manifest — Completed 2026-11-27.
 - [x] **BI-087** [light] | first-clip-app-review — Completed 2026-11-27.
 - [x] **BI-EPIC-078** [heavy]🧠 | video-support — Completed 2026-11-26.
   - [x] **BI-078.1** [heavy]🧠 | video-support discovery — Completed 2026-11-12.
