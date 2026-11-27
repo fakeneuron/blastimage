@@ -45,3 +45,9 @@ Local Next.js application for coordinated AI image generation workflows. Users d
 
 For a task that touches more than one module, fetch the latest `arch-health` artifact into the gitignored `arch/` by running `rm -rf arch && gh run download -n arch-health -D arch` from the repo root (`gh` refuses to overwrite an existing file) and read `arch/<stack>/dep-graph.json` (Python: `pydeps-<package>.json`) before planning. When there is no artifact (none run yet, or past its 30 days), plan from the source. It holds static imports only, so read it as a lower bound (`.github/workflows/arch-health.yml`, Fleet HQ NAT-602.2).
 <!-- arch-health:end -->
+
+<!-- brand-casing:start -->
+## Brand casing check
+
+The business is FLAITRON (all capitals) and the framework is flaitron (lowercase), per Fleet HQ's public copy standard §2. Run `uv run --no-project --python '>=3.11' legal/brand-casing-check.py --report-only` from the repo root (stdlib Python 3.11+; report only, reads tracked files outside `.flaitron/`). It lists each standalone name in any other casing by `repo:path:line`, classed `visitor`, `comment` or `other`. Its params file, `legal/brand-casing.json`, exits 2 until `visitor` lists this repo's visitor-copy source paths (files, directories or globs). Without `--report-only` a `visitor` hit exits 1. Only a `brand-casing: fixture` line is exempt. `legal/brand-casing-check.py` is a Fleet HQ deposit, refreshed by its install wave (NAT-677.5): never edit it here. The params file is this repo's.
+<!-- brand-casing:end -->
