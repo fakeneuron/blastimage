@@ -9,6 +9,11 @@
 name = "blastimage-landing"
 compatibility_date = "2026-08-08"
 
+# Pinned so a multi-account login neither prompts nor deploys to the wrong
+# account. An identifier, not a secret (natabula docs/STACK-TENDENCIES.md
+# §"Wrangler baseline").
+account_id = "6a7e4cc5596c524836be2f1293bba2cc"
+
 # The apex is the only public host; no workers.dev or preview URLs.
 workers_dev = false
 preview_urls = false
