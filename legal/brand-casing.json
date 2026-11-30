@@ -1,4 +1,10 @@
 {
   "schema": 1,
-  "visitor": []
+  "visitor": [
+    "landing/src",
+    "brand/BRAND.md",
+    "brand/assets.json",
+    "README.md",
+    "app/layout.tsx"
+  ]
 }

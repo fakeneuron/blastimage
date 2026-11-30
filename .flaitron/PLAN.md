@@ -10,7 +10,6 @@ See [.flaitron/core/SPEC.md](core/SPEC.md) for the canonical workflow contract.
 
 ## Medium
 
-- [ ] **BI-090** [light] | brand-casing-visitor-paths — Owner fix for natabula audit blastimage#20 (NAT-G020, install `6d390df`): name visitor-copy paths in `legal/brand-casing.json` and fix `legal/brand-casing-check.py --report-only` hits. Known hits: none in visitor copy (two ignore-file lines). Business FLAITRON, framework flaitron. Receipt comment in the issue after the push go. Source: fakeneuron/blastimage#20, read at fakeneuron/blastimage@f4323c9.
 - [ ] **BI-081** [light] | landing-hsts-promotion — From BI-077: step the apex's host-only HSTS in `landing/public/_headers` 300 → 86400 → 31536000 per natabula NAT-478 §"HSTS scope", one rung per deploy, each only after the previous rung's full max-age has elapsed; before each rung record dated `curl -sI` evidence for the apex, a 404 path, `http://` → `https://`, and www → apex. Never add `includeSubDomains`/`preload` here.
 
 
@@ -24,6 +23,7 @@ See [.flaitron/core/SPEC.md](core/SPEC.md) for the canonical workflow contract.
 
 ## Completed
 
+- [x] **BI-090** [light] | brand-casing-visitor-paths — Completed 2026-11-30.
 - [x] **BI-082** [light] | cf-account-pin-and-mail — Completed 2026-11-30.
 - [x] **BI-089** [light] | folder-export-busy-state — Completed 2026-11-27.
 - [x] **BI-088** [moderate] | safari-export-manifest — Completed 2026-11-27.
