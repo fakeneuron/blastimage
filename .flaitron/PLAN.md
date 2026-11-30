@@ -10,7 +10,6 @@ See [.flaitron/core/SPEC.md](core/SPEC.md) for the canonical workflow contract.
 
 ## Medium
 
-- [ ] **BI-081** [light] | landing-hsts-promotion — From BI-077: step the apex's host-only HSTS in `landing/public/_headers` 300 → 86400 → 31536000 per natabula NAT-478 §"HSTS scope", one rung per deploy, each only after the previous rung's full max-age has elapsed; before each rung record dated `curl -sI` evidence for the apex, a 404 path, `http://` → `https://`, and www → apex. Never add `includeSubDomains`/`preload` here.
 
 
 ## Low
@@ -23,6 +22,7 @@ See [.flaitron/core/SPEC.md](core/SPEC.md) for the canonical workflow contract.
 
 ## Completed
 
+- [x] **BI-081** [light] | landing-hsts-promotion — Completed 2026-11-30.
 - [x] **BI-090** [light] | brand-casing-visitor-paths — Completed 2026-11-30.
 - [x] **BI-082** [light] | cf-account-pin-and-mail — Completed 2026-11-30.
 - [x] **BI-089** [light] | folder-export-busy-state — Completed 2026-11-27.
