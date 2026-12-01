@@ -1,9 +1,13 @@
 name: CI
 
+# Plan, tasknote and pin-bump commits (`.flaitron/**` only) skip CI
+# (NAT-696). A repo whose CI reads `.flaitron` drops both lines.
 on:
   push:
     branches: [main]
+    paths-ignore: ['.flaitron/**']
   pull_request:
+    paths-ignore: ['.flaitron/**']
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -101,6 +105,15 @@ jobs:
           # `max_behind` commits back means some job has been red that long;
           # warn and fall back rather than widen the diff without bound. A tag
           # push has no branch history to look up and skips.
+          #
+          # The cap counts only ungated commits (NAT-696): those pushed before
+          # this push (`green..before` when before lies between green and
+          # HEAD, else `green..HEAD`, e.g. after a force-push) that touch
+          # something outside `.flaitron`. This push's own commits are gated
+          # by this run however many it batches, and `.flaitron/**`-only
+          # commits carry no coverable lines, so widening the base past either
+          # loses nothing the gate checks (under the deposit's `paths-ignore`
+          # the latter start no run at all).
           max_behind=50
           base=""
           why=""
@@ -133,9 +146,18 @@ jobs:
                 behind="$n"
               fi
             done <<< "$greens"
-            if [ -n "$green" ] && [ "$behind" -gt "$max_behind" ]; then
-              echo "::warning::Last green run ($green) is $behind commits behind HEAD (cap $max_behind) — a job has been red that long; falling back to the previous head."
-              green=""
+            if [ -n "$green" ]; then
+              upto=HEAD
+              if [ -n "${PUSH_BEFORE:-}" ] \
+                && git merge-base --is-ancestor "$green" "$PUSH_BEFORE" 2>/dev/null \
+                && git merge-base --is-ancestor "$PUSH_BEFORE" HEAD 2>/dev/null; then
+                upto="$PUSH_BEFORE"
+              fi
+              ungated="$(git rev-list --count "${green}..${upto}" -- . ':(exclude).flaitron')"
+              if [ "$ungated" -gt "$max_behind" ]; then
+                echo "::warning::Last green run ($green) is $ungated ungated commits behind this push (cap $max_behind) — a job has been red that long; falling back to the previous head."
+                green=""
+              fi
             fi
             if [ -n "$green" ]; then
               base="$green"
