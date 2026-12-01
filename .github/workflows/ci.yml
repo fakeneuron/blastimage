@@ -106,10 +106,12 @@ jobs:
           # warn and fall back rather than widen the diff without bound. A tag
           # push has no branch history to look up and skips.
           #
-          # The cap counts only ungated commits (NAT-696): those pushed before
-          # this push (`green..before` when before lies between green and
-          # HEAD, else `green..HEAD`, e.g. after a force-push) that touch
-          # something outside `.flaitron`. This push's own commits are gated
+          # The cap counts only ungated commits (NAT-696, NAT-702): those
+          # pushed before this push, `green..merge-base(before, HEAD)`, that
+          # touch something outside `.flaitron`, following every merge parent
+          # (`--full-history`). After a force-push the old tip is fetched by
+          # SHA when the clone lacks it (a failed fetch warns); with no
+          # before, a failed fetch, or no merge-base, the count runs to HEAD. This push's own commits are gated
           # by this run however many it batches, and `.flaitron/**`-only
           # commits carry no coverable lines, so widening the base past either
           # loses nothing the gate checks (under the deposit's `paths-ignore`
@@ -149,11 +151,19 @@ jobs:
             if [ -n "$green" ]; then
               upto=HEAD
               if [ -n "${PUSH_BEFORE:-}" ] \
-                && git merge-base --is-ancestor "$green" "$PUSH_BEFORE" 2>/dev/null \
-                && git merge-base --is-ancestor "$PUSH_BEFORE" HEAD 2>/dev/null; then
-                upto="$PUSH_BEFORE"
+                && [ "$PUSH_BEFORE" != "0000000000000000000000000000000000000000" ]; then
+                if ! git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
+                  err="$(mktemp)"
+                  if ! git fetch -q --no-tags origin "$PUSH_BEFORE" 2>"$err"; then
+                    echo "::warning::Could not fetch the previous head $PUSH_BEFORE ($(head -n 1 "$err")); the cap counts to HEAD, this push's own commits included."
+                  fi
+                  rm -f "$err"
+                fi
+                if mb="$(git merge-base "$PUSH_BEFORE" HEAD 2>/dev/null)"; then
+                  upto="$mb"
+                fi
               fi
-              ungated="$(git rev-list --count "${green}..${upto}" -- . ':(exclude).flaitron')"
+              ungated="$(git rev-list --count --full-history "${green}..${upto}" -- . ':(exclude).flaitron')"
               if [ "$ungated" -gt "$max_behind" ]; then
                 echo "::warning::Last green run ($green) is $ungated ungated commits behind this push (cap $max_behind) — a job has been red that long; falling back to the previous head."
                 green=""
@@ -170,9 +180,11 @@ jobs:
             fi
           fi
           if [ -z "$base" ]; then
-            # First push to a new branch, a force-push, or a squashed history:
-            # there is no honest base to diff against. Skip loudly rather than
-            # comparing against something wrong.
+            # First push to a new branch, a force-push whose old tip is
+            # unknown, or a squashed history: there is no honest base to diff
+            # against. Skip loudly rather than comparing against something
+            # wrong. (A fetched old tip is a usable base: diff-cover diffs
+            # from its merge-base with HEAD.)
             echo "::notice::No usable diff base — changed-line coverage gate skipped for this run."
           else
             echo "Coverage diff base: $base ($why)"
