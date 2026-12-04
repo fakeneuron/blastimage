@@ -584,10 +584,19 @@ export function escapeHtml(text: string): string {
     .replace(/'/g, '&#39;');
 }
 
-/** Five-glyph star rendering for a 0–5 rating: filled ★ then empty ☆. */
+/**
+ * Coerces a card's rating to an integer 0–5. An imported backup is untyped JSON,
+ * so `rating` can be a string or any other value despite its `StarRating` type;
+ * anything non-numeric or non-finite reads as unrated (0).
+ */
+function clampRating(raw: unknown): number {
+  const n = Number(raw);
+  return Number.isFinite(n) ? Math.max(0, Math.min(5, Math.trunc(n))) : 0;
+}
+
+/** Five-glyph star rendering for a rating already clamped to an integer 0–5: filled ★ then empty ☆. */
 function starGlyphs(rating: number): string {
-  const filled = Math.max(0, Math.min(5, rating));
-  return '★'.repeat(filled) + '☆'.repeat(5 - filled);
+  return '★'.repeat(rating) + '☆'.repeat(5 - rating);
 }
 
 /** Self-contained CSS for the review sheet — inlined so the file renders offline with no assets. */
@@ -649,10 +658,11 @@ export function buildReviewSheetHtml(manifest: ExportManifest, embedded: Map<ID,
             .map((p) => `<li>${escapeHtml(p)}</li>`)
             .join('')}</ol></details>`
         : '';
+      const rating = clampRating(img.rating);
       return `<article class="card">
   ${thumb}
   <div class="body">
-    <div class="head"><span class="task">${escapeHtml(img.taskName)}</span><span class="stars" title="${img.rating}/5">${starGlyphs(img.rating)}</span></div>
+    <div class="head"><span class="task">${escapeHtml(img.taskName)}</span><span class="stars" title="${rating}/5">${starGlyphs(rating)}</span></div>
     <p class="prompt">${escapeHtml(img.finalPrompt)}</p>
     <div class="meta"><span class="label">approved</span>${escapeHtml(img.approvedAt)}</div>
     ${clipLine}

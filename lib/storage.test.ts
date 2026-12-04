@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { resolveImageBlob, type ImageBlobResolver } from './imageBlob';
 import { roundImageUrl } from './imagegenUrl';
-import { SCHEMA_VERSION, type ApprovedImage, type ExportManifest, type Session } from './types';
+import { SCHEMA_VERSION, type ApprovedImage, type ExportManifest, type Session, type StarRating } from './types';
 import {
   buildReviewSheetHtml,
   deleteSession,
@@ -465,6 +465,31 @@ describe('buildReviewSheetHtml', () => {
     // Quotes in the value are entity-encoded so they cannot close the attribute.
     expect(html).not.toContain(`src="${malicious}"`);
     expect(html).toContain('src="data:,x&quot; onerror=&quot;alert(1)"');
+  });
+
+  it('clamps a hostile string rating so it cannot break out of the title attribute (BI-091)', () => {
+    const manifest = makeManifest([{ imageId: 'img1' }]);
+    const hostile = '3" onmouseover="alert(1)"><script>alert(2)</script>';
+    manifest.approved[0]!.rating = hostile as unknown as StarRating;
+    const html = buildReviewSheetHtml(manifest, new Map([['img1', 'data:,x']]));
+
+    expect(html).not.toContain('onmouseover');
+    expect(html).not.toContain('<script>alert(2)</script>');
+    expect(html).toContain('title="0/5">☆☆☆☆☆</span>');
+  });
+
+  it.each([
+    [9, 5],
+    [-2, 0],
+    [2.7, 2],
+    [Number.NaN, 0],
+    ['4', 4],
+  ])('clamps rating %j to %i stars', (raw, expected) => {
+    const manifest = makeManifest([{ imageId: 'img1' }]);
+    manifest.approved[0]!.rating = raw as unknown as StarRating;
+    const html = buildReviewSheetHtml(manifest, new Map([['img1', 'data:,x']]));
+
+    expect(html).toContain(`title="${expected}/5">${'★'.repeat(expected)}${'☆'.repeat(5 - expected)}</span>`);
   });
 
   it('renders a placeholder for an image absent from the embedded map, keeping the card', () => {
