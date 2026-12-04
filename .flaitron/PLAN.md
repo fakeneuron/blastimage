@@ -15,6 +15,7 @@ See [.flaitron/core/SPEC.md](core/SPEC.md) for the canonical workflow contract.
 ## Low
 
 - [ ] **BI-092** [light]🔧 [unattended] | app-frame-ancestors — the app sends no framing policy, so any page can embed it and clickjack its same-origin calls past `lib/imagegenGuard.ts`. Add a `headers()` block to `next.config.ts` sending `X-Frame-Options: DENY` and `Content-Security-Policy: frame-ancestors 'none'` on every path, with an e2e header assertion. Surfaced by audit-security 2026-12-03 (Finding #2, Low).
+- [ ] **DEPLOY-016** [light] | dev-audit-cross-spawn-ws — clear the dev-only `npm audit` advisories on `cross-spawn` and `ws` with a targeted lockfile update, then rerun typecheck, lint, test, build and e2e.
 
 ## Future Opportunities
 
