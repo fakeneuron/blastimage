@@ -10,11 +10,12 @@ See [.flaitron/core/SPEC.md](core/SPEC.md) for the canonical workflow contract.
 
 ## Medium
 
-
+- [ ] **BI-091** [light]🔧 [unattended] | review-sheet-rating-escape — `buildReviewSheetHtml` (`lib/storage.ts`) writes `img.rating` unescaped into a `title` attribute, and an imported backup can make it a string. Clamp it to an integer 0–5 once per card, use that for the title and stars, and add a hostile-string case to `lib/storage.test.ts`. Surfaced by audit-security 2026-12-03 (Finding #1, Medium).
+- [ ] **DEPLOY-015** [light]🔧 [unattended] | next-16-4-5 — bump `next` 16.4.3 → 16.4.5 (the bump Dependabot PR #19 ran green) to clear the 7 moderate advisories `npm audit --omit=dev` reports under CI's `--audit-level=high` gate. Verify with `npm run typecheck`, `npm run lint`, `npm test`, `npm run build`, `npm run test:e2e`. Surfaced by audit-security 2026-12-03 (Finding #3, Medium).
 
 ## Low
 
-(none)
+- [ ] **BI-092** [light]🔧 [unattended] | app-frame-ancestors — the app sends no framing policy, so any page can embed it and clickjack its same-origin calls past `lib/imagegenGuard.ts`. Add a `headers()` block to `next.config.ts` sending `X-Frame-Options: DENY` and `Content-Security-Policy: frame-ancestors 'none'` on every path, with an e2e header assertion. Surfaced by audit-security 2026-12-03 (Finding #2, Low).
 
 ## Future Opportunities
 
