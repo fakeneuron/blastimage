@@ -10,7 +10,7 @@ See [.flaitron/core/SPEC.md](core/SPEC.md) for the canonical workflow contract.
 
 ## Medium
 
-- [ ] **DEPLOY-015** [light]🔧 [unattended] | next-16-4-5 — bump `next` 16.4.3 → 16.4.5 (the bump Dependabot PR #19 ran green) to clear the 7 moderate advisories `npm audit --omit=dev` reports under CI's `--audit-level=high` gate. Verify with `npm run typecheck`, `npm run lint`, `npm test`, `npm run build`, `npm run test:e2e`. Surfaced by audit-security 2026-12-03 (Finding #3, Medium).
+(none)
 
 ## Low
 
@@ -22,6 +22,7 @@ See [.flaitron/core/SPEC.md](core/SPEC.md) for the canonical workflow contract.
 
 ## Completed
 
+- [x] **DEPLOY-015** [light] | next-16-4-5 — Completed 2026-12-04.
 - [x] **BI-091** [light] | review-sheet-rating-escape — Completed 2026-12-04.
 - [x] **BI-081** [light] | landing-hsts-promotion — Completed 2026-11-30.
 - [x] **BI-090** [light] | brand-casing-visitor-paths — Completed 2026-11-30.
