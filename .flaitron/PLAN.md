@@ -14,7 +14,7 @@ See [.flaitron/core/SPEC.md](core/SPEC.md) for the canonical workflow contract.
 
 ## Low
 
-- [ ] **DEPLOY-016** [light] | dev-audit-cross-spawn-ws — clear the dev-only `npm audit` advisories on `cross-spawn` and `ws` with a targeted lockfile update, then rerun typecheck, lint, test, build and e2e.
+(none)
 
 ## Future Opportunities
 
@@ -22,6 +22,7 @@ See [.flaitron/core/SPEC.md](core/SPEC.md) for the canonical workflow contract.
 
 ## Completed
 
+- [x] **DEPLOY-016** [light] | dev-audit-cross-spawn-ws — Completed 2026-12-04.
 - [x] **BI-092** [light]🔧 [unattended] | app-frame-ancestors — Completed 2026-12-04.
 - [x] **DEPLOY-015** [light] | next-16-4-5 — Completed 2026-12-04.
 - [x] **BI-091** [light] | review-sheet-rating-escape — Completed 2026-12-04.
