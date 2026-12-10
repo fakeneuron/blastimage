@@ -420,7 +420,10 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
   const availableRounds = roundSummaries.map((s) => s.round);
 
   // Latest-session ref so async callbacks (generate's post-await commit) can
-  // see commits that landed after they captured `session` from a render.
+  // see commits that landed after they captured `session` from a render. The
+  // synchronous commit mutators build from it too (BI-094): a caller holding one
+  // render's callback across several calls (ReferenceLibrary's multi-file ingest)
+  // would otherwise rebuild each commit from that render's session.
   const sessionRef = useRef<Session | null>(null);
   sessionRef.current = session;
 
@@ -616,11 +619,13 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
   }
 
   function renameSession(name: string): void {
+    const session = sessionRef.current;
     if (!session) return;
     commit(renameSessionName(session, name.trim() || session.name));
   }
 
   function addTask(name: string): void {
+    const session = sessionRef.current;
     if (!session) return;
     const task = newTask(name.trim() || DEFAULT_TASK_NAME);
     commit(addTaskTo(session, task));
@@ -628,6 +633,7 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
   }
 
   function importTasks(json: string): void {
+    const session = sessionRef.current;
     if (!session) return;
     const parsed = parseTaskImport(json);
     if (!parsed.ok) {
@@ -668,6 +674,7 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
   }
 
   function renameTask(taskId: ID, name: string): boolean {
+    const session = sessionRef.current;
     if (!session) return false;
     const trimmed = name.trim();
     if (!trimmed) return false;
@@ -715,6 +722,7 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
    * needs the state that makes its own work correct.)
    */
   function deleteTask(taskId: ID, opts?: { removeApproved?: boolean }): void {
+    const session = sessionRef.current;
     if (!session) return;
     // Pinned here, before any await: the retraction must reach this project's
     // folder even if the operator switches away mid-write (BI-093).
@@ -785,6 +793,7 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
   }
 
   function setTaskPrompt(taskId: ID, basePrompt: string): void {
+    const session = sessionRef.current;
     if (!session) return;
     commit(setTaskPromptOn(session, taskId, basePrompt));
   }
@@ -908,7 +917,9 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
    * `submitFeedback`'s feedback text survives a declined approve and only the
    * decision field moves. (`handleImagegenUnapprove` deliberately uses the
    * *pre*-commit `session` instead, for the same reason in reverse: each
-   * handler needs the state that makes its own guard correct.)
+   * handler needs the state that makes its own guard correct.) The caller
+   * passes the pre-commit `session` it read from `sessionRef` (BI-094), so a
+   * callback captured renders ago still finds the image it just decided.
    *
    * The root is pinned before the first await and handed to all three disk
    * calls (BI-093): a project switch while they are in flight re-points the
@@ -916,11 +927,11 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
    * other project's folder.
    */
   async function handleImagegenApprove(
+    session: Session,
     taskId: ID,
     imageId: ID,
     previous: ReviewDecision | undefined,
   ): Promise<void> {
-    if (!session) return;
     const root = pinImagegenRoot(session);
     const report = bannerFor(session);
     const hit = findGeneratedImage(session, taskId, imageId);
@@ -996,12 +1007,11 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
    * Nothing enforces one approved image per task, but `selection.json` holds one
    * entry per slug and `approved/` is a flat filename namespace — so both writes
    * are guarded against a sibling approval that still needs them. `session` here
-   * is the pre-commit state, so excluding `imageId` yields exactly the set that
+   * is the pre-commit state the caller read from `sessionRef` (BI-094), so excluding `imageId` yields exactly the set that
    * remains approved after the clear. Both writes go to the root pinned on
    * entry, as in {@link handleImagegenApprove} (BI-093).
    */
-  async function handleImagegenUnapprove(taskId: ID, imageId: ID): Promise<void> {
-    if (!session) return;
+  async function handleImagegenUnapprove(session: Session, taskId: ID, imageId: ID): Promise<void> {
     const root = pinImagegenRoot(session);
     const report = bannerFor(session);
     const hit = findGeneratedImage(session, taskId, imageId);
@@ -1052,14 +1062,16 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
   }
 
   function setImageDecision(taskId: ID, imageId: ID, decision: ReviewDecision): void {
+    const session = sessionRef.current;
     if (!session) return;
     const previous = findGeneratedImage(session, taskId, imageId)?.image.decision;
     commit(setImageDecisionOn(session, taskId, imageId, decision));
-    if (decision === 'approved') void handleImagegenApprove(taskId, imageId, previous);
-    else if (previous === 'approved') void handleImagegenUnapprove(taskId, imageId);
+    if (decision === 'approved') void handleImagegenApprove(session, taskId, imageId, previous);
+    else if (previous === 'approved') void handleImagegenUnapprove(session, taskId, imageId);
   }
 
   function setImageRating(taskId: ID, imageId: ID, rating: StarRating): void {
+    const session = sessionRef.current;
     if (!session) return;
     commit(setImageRatingOn(session, taskId, imageId, rating));
   }
@@ -1070,6 +1082,7 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
     feedback: { text: string; useAsReference: boolean },
     action: 'save' | 'keep' | 'approve',
   ): void {
+    const session = sessionRef.current;
     if (!session) return;
     const previous = findGeneratedImage(session, taskId, imageId)?.image.decision;
     // Compose on the fresh session so feedback + decision land in one commit.
@@ -1077,9 +1090,9 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
     if (action === 'keep') next = setImageDecisionOn(next, taskId, imageId, 'kept');
     else if (action === 'approve') next = setImageDecisionOn(next, taskId, imageId, 'approved');
     commit(next);
-    if (action === 'approve') void handleImagegenApprove(taskId, imageId, previous);
+    if (action === 'approve') void handleImagegenApprove(session, taskId, imageId, previous);
     else if (action === 'keep' && previous === 'approved') {
-      void handleImagegenUnapprove(taskId, imageId);
+      void handleImagegenUnapprove(session, taskId, imageId);
     }
   }
 
@@ -1128,16 +1141,19 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
   }
 
   function addRefImage(ref: RefImage): void {
+    const session = sessionRef.current;
     if (!session) return;
     commit(addRefImageTo(session, ref));
   }
 
   function removeRefImage(refId: ID): void {
+    const session = sessionRef.current;
     if (!session) return;
     commit(removeRefImageFrom(session, refId));
   }
 
   function toggleTaskRef(taskId: ID, refId: ID): void {
+    const session = sessionRef.current;
     if (!session) return;
     commit(toggleTaskRefImageOn(session, taskId, refId));
   }

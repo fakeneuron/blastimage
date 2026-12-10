@@ -22,6 +22,7 @@ import type { ImagegenApi } from './ImagegenContext';
 import { ROUND_BATCH_SCHEMA_VERSION, type RoundBatch } from './roundBatch';
 import type { RoundSelectionTask } from './roundSelection';
 import { loadSession } from './storage';
+import { newRefImage } from './workspace';
 import { SCHEMA_VERSION, type Session } from './types';
 import type { LinkOutcome } from './useWorkspace';
 
@@ -1936,5 +1937,53 @@ describe('iterate save ack (BI-057)', () => {
 
     expect(result.current.notice).toBeNull();
     expect(result.current.error).toBe('disk full');
+  });
+});
+
+describe('captured mutators build on the latest session (BI-094)', () => {
+  it('keeps every ref when several are added through one captured addRefImage', async () => {
+    const { result } = renderHook(() => useWorkspace());
+    await waitFor(() => expect(result.current.ready).toBe(true));
+
+    // ReferenceLibrary's ingest loop holds the callback from the render the
+    // drop happened in, and calls it once per file.
+    const addRefImage = result.current.addRefImage;
+    await act(async () => {
+      addRefImage(newRefImage('a.png', 'data:image/png;base64,a', 'image/png', 1, 1));
+      addRefImage(newRefImage('b.png', 'data:image/png;base64,b', 'image/png', 1, 1));
+    });
+
+    // pre-fix: ['b.png'] — the second add rebuilt from the pre-first-add session
+    expect(result.current.session!.refLibrary.map((r) => r.name)).toEqual(['a.png', 'b.png']);
+  });
+
+  it('keeps every task when several are added through one captured addTask', async () => {
+    const { result } = renderHook(() => useWorkspace());
+    await waitFor(() => expect(result.current.ready).toBe(true));
+
+    const addTask = result.current.addTask;
+    await act(async () => {
+      addTask('One');
+      addTask('Two');
+    });
+
+    expect(result.current.session!.tasks.map((t) => t.name)).toEqual(['One', 'Two']);
+  });
+
+  it('promotes an approve made through a callback captured before the round loaded', async () => {
+    const { api, promoted, selections } = recordingImagegen({ 1: roundBatch(1, ['hero-001.jpg']) });
+    const { result } = renderHook(() => useWorkspace(api));
+    await waitFor(() => expect(result.current.ready).toBe(true));
+
+    // Captured from a render whose session has no Hero task yet.
+    const setImageDecision = result.current.setImageDecision;
+    const { taskId, imageIds } = await loadHero(result, 1);
+
+    await act(async () => setImageDecision(taskId, imageIds[0]!, 'approved'));
+
+    // pre-fix: the approve handler searched the captured session, found no
+    // image, and skipped the promote while the decision still read 'approved'.
+    await waitFor(() => expect(promoted).toEqual(['hero-001.jpg']));
+    await waitFor(() => expect(selections).toHaveLength(1));
   });
 });

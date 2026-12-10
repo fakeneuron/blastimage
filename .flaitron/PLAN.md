@@ -8,7 +8,7 @@ See [.flaitron/core/SPEC.md](core/SPEC.md) for the canonical workflow contract.
 
 ## High
 
-- [ ] **BI-094** [moderate]🧩 [unattended] | ref-upload-stale-session — uploading several reference images at once keeps only the last: `ReferenceLibrary`'s `ingest` loop calls one captured `addRefImage`, which commits onto the render-time `session` closure, so each add overwrites the one before (scratch probe: 3 files → library holds `c.png` only). Make `useWorkspace`'s commit mutators build from `sessionRef.current` (as `setCurrentRound` / `loadRound` already do) and add a hook test that adds two refs through one captured callback. Surfaced by audit 2026-12-10 (Finding #2, High).
+(none)
 
 ## Medium
 
@@ -28,6 +28,7 @@ See [.flaitron/core/SPEC.md](core/SPEC.md) for the canonical workflow contract.
 
 ## Completed
 
+- [x] **BI-094** [moderate]🧩 [unattended] | ref-upload-stale-session — Completed 2026-12-10.
 - [x] **BI-093** [!critical] [heavy]🧠 | pin-imagegen-root — Completed 2026-12-10.
 - [x] **DEPLOY-016** [light] | dev-audit-cross-spawn-ws — Completed 2026-12-04.
 - [x] **BI-092** [light]🔧 [unattended] | app-frame-ancestors — Completed 2026-12-04.
