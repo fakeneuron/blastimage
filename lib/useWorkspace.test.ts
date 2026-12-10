@@ -529,19 +529,19 @@ function recordingImagegen(batches: Record<number, RoundBatch>): {
       batches[round]
         ? { ok: true, value: batches[round] }
         : { ok: false, error: `no round ${round}` },
-    writeSelection: async (round, tasks) => {
+    writeSelection: async (_root, round, tasks) => {
       selections.push({ round, tasks });
       return { ok: true, value: undefined };
     },
-    promoteApproved: async (_round, keeperFilename) => {
+    promoteApproved: async (_root, _round, keeperFilename) => {
       promoted.push(keeperFilename);
       return { ok: true, value: undefined };
     },
-    unpromoteApproved: async (keeperFilename) => {
+    unpromoteApproved: async (_root, keeperFilename) => {
       unpromoted.push(keeperFilename);
       return { ok: true, value: undefined };
     },
-    approvedConflict: async (_round, keeperFilename) => ({
+    approvedConflict: async (_root, _round, keeperFilename) => ({
       ok: true,
       value: conflicts.includes(keeperFilename),
     }),
@@ -665,7 +665,7 @@ describe('reversible approve (BI-030.2)', () => {
     await waitFor(() => expect(selections).toHaveLength(1));
 
     // The user unlinks the folder, then clears the approve.
-    state.api = { ...api, linked: false };
+    state.api = { ...api, root: null, linked: false };
     rerender();
     await act(async () => result.current.setImageDecision(taskId, imageIds[0]!, 'undecided'));
 
@@ -1051,7 +1051,8 @@ describe('delete-task retraction (BI-033)', () => {
 
     // The folder goes away, as in a browser session that never re-linked.
     // Mutating the injected seam mirrors the `conflicts` list above — the hook
-    // reads `imagegen.linked` at call time, off this same object.
+    // reads `imagegen.root` at call time, off this same object.
+    api.root = null;
     api.linked = false;
 
     await act(async () => result.current.deleteTask(taskId, { removeApproved: true }));
@@ -1422,6 +1423,252 @@ describe('a slow link answer loses to a project change (BI-061)', () => {
  * operator who had linked a folder does not have to link it again; clearing it
  * means a second project never inherits the same folder silently.
  */
+/**
+ * {@link recordingImagegen} with a live root that follows `setLinkedRoot`, as
+ * the real provider's does, and every write recorded with the root it named.
+ * `hold(op)` keeps the next call of `op` open until its release, which is the
+ * window a project switch has to land in.
+ */
+type WriteOp = 'approvedConflict' | 'promoteApproved' | 'unpromoteApproved' | 'writeSelection';
+function pinningImagegen(batches: Record<number, RoundBatch>): {
+  api: ImagegenApi;
+  live: () => string | null;
+  writes: Array<{ op: WriteOp; root: string }>;
+  hold: (op: WriteOp) => () => void;
+  /** Makes the next call of `op` fail, after its hold if any. */
+  fail: (op: WriteOp) => void;
+  /**
+   * Re-points the live root without a project change: `null` is the
+   * synchronous clear while a new folder's `/link` is in flight, a path is a
+   * link lagging behind the open project.
+   */
+  point: (path: string | null) => void;
+} {
+  const base = recordingImagegen(batches);
+  const writes: Array<{ op: WriteOp; root: string }> = [];
+  const gates = new Map<WriteOp, Promise<void>>();
+  const failing = new Set<WriteOp>();
+  let live: string | null = null;
+  /** Records the write; `false` when `fail(op)` asked this call to fail. */
+  const record = async (op: WriteOp, root: string): Promise<boolean> => {
+    const gate = gates.get(op);
+    gates.delete(op);
+    if (gate) await gate;
+    writes.push({ op, root });
+    return !failing.delete(op);
+  };
+  const outcome = <T,>(ok: boolean, value: T, op: WriteOp) =>
+    ok ? { ok: true as const, value } : { ok: false as const, error: `${op} failed` };
+  const api: ImagegenApi = {
+    ...base.api,
+    get root() {
+      return live;
+    },
+    get linked() {
+      return live !== null;
+    },
+    setLinkedRoot: async (path) => {
+      live = path;
+      return { ok: true, value: path };
+    },
+    approvedConflict: async (root) =>
+      outcome(await record('approvedConflict', root), false, 'approvedConflict'),
+    promoteApproved: async (root) =>
+      outcome(await record('promoteApproved', root), undefined, 'promoteApproved'),
+    unpromoteApproved: async (root) =>
+      outcome(await record('unpromoteApproved', root), undefined, 'unpromoteApproved'),
+    writeSelection: async (root) =>
+      outcome(await record('writeSelection', root), undefined, 'writeSelection'),
+  };
+  return {
+    api,
+    live: () => live,
+    writes,
+    hold: (op) => {
+      let release!: () => void;
+      gates.set(op, new Promise<void>((r) => (release = r)));
+      return () => release();
+    },
+    fail: (op) => {
+      failing.add(op);
+    },
+    point: (path) => {
+      live = path;
+    },
+  };
+}
+
+/**
+ * An approve, an undo, or a delete's retraction spans several awaited disk
+ * calls. A project switch between them re-points the live link, so each must
+ * pin the root it started under — otherwise the later writes land in the other
+ * project's `approved/` and `selection.json` (BI-093, the BI-047 invariant).
+ */
+describe('disk writes stay in the project that started them (BI-093)', () => {
+  const ALPHA = '/Code/alpha/imagegen';
+  const BETA = '/Code/beta/imagegen';
+
+  /** Alpha linked with Hero loaded, Beta linked to its own folder, Alpha open. */
+  async function twoProjects(fake: ReturnType<typeof pinningImagegen>) {
+    const { result } = renderHook(() => useWorkspace(fake.api));
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    await link(result, BETA);
+    const betaId = result.current.session!.id;
+    await act(async () => result.current.createSession('Alpha'));
+    await link(result, ALPHA);
+    const hero = await loadHero(result, 1);
+    return { result, betaId, ...hero };
+  }
+
+  async function switchTo(
+    result: { current: ReturnType<typeof useWorkspace> },
+    live: () => string | null,
+    id: string,
+  ) {
+    await act(async () => result.current.switchSession(id));
+    await waitFor(() => expect(result.current.session!.id).toBe(id));
+    await waitFor(() => expect(live()).toBe(BETA));
+  }
+
+  it('lands an approve in its own folder when the project switches mid-flight', async () => {
+    const fake = pinningImagegen({ 1: roundBatch(1, ['hero-001.jpg']) });
+    const { result, betaId, taskId, imageIds } = await twoProjects(fake);
+    const release = fake.hold('approvedConflict');
+
+    await act(async () => result.current.setImageDecision(taskId, imageIds[0]!, 'approved'));
+    await switchTo(result, fake.live, betaId);
+    await act(async () => release());
+
+    await waitFor(() => expect(fake.writes.map((w) => w.op)).toEqual([
+      'approvedConflict',
+      'promoteApproved',
+      'writeSelection',
+    ]));
+    expect(fake.writes.map((w) => w.root)).toEqual([ALPHA, ALPHA, ALPHA]);
+  });
+
+  it('lands an approve undo in its own folder when the project switches mid-flight', async () => {
+    const fake = pinningImagegen({ 1: roundBatch(1, ['hero-001.jpg']) });
+    const { result, betaId, taskId, imageIds } = await twoProjects(fake);
+    await act(async () => result.current.setImageDecision(taskId, imageIds[0]!, 'approved'));
+    await waitFor(() => expect(fake.writes).toHaveLength(3));
+    const release = fake.hold('unpromoteApproved');
+
+    await act(async () => result.current.setImageDecision(taskId, imageIds[0]!, 'undecided'));
+    await switchTo(result, fake.live, betaId);
+    await act(async () => release());
+
+    await waitFor(() => expect(fake.writes).toHaveLength(5));
+    expect(fake.writes.slice(3)).toEqual([
+      { op: 'unpromoteApproved', root: ALPHA },
+      { op: 'writeSelection', root: ALPHA },
+    ]);
+  });
+
+  it('lands a delete’s retraction in its own folder when the project switches mid-flight', async () => {
+    const fake = pinningImagegen({ 1: roundBatch(1, ['hero-001.jpg']) });
+    const { result, betaId, taskId, imageIds } = await twoProjects(fake);
+    await act(async () => result.current.setImageDecision(taskId, imageIds[0]!, 'approved'));
+    await waitFor(() => expect(fake.writes).toHaveLength(3));
+    const release = fake.hold('unpromoteApproved');
+
+    await act(async () => result.current.deleteTask(taskId, { removeApproved: true }));
+    await switchTo(result, fake.live, betaId);
+    await act(async () => release());
+
+    await waitFor(() => expect(fake.writes).toHaveLength(5));
+    expect(fake.writes.slice(3)).toEqual([
+      { op: 'unpromoteApproved', root: ALPHA },
+      { op: 'writeSelection', root: ALPHA },
+    ]);
+  });
+
+  it('keeps a finished operation’s outcome off the project switched to', async () => {
+    const fake = pinningImagegen({ 1: roundBatch(1, ['hero-001.jpg']) });
+    const { result, betaId, taskId, imageIds } = await twoProjects(fake);
+    const release = fake.hold('approvedConflict');
+    fake.fail('promoteApproved');
+
+    await act(async () => result.current.setImageDecision(taskId, imageIds[0]!, 'approved'));
+    await switchTo(result, fake.live, betaId);
+    await act(async () => release());
+
+    await waitFor(() => expect(fake.writes.map((w) => w.op)).toContain('promoteApproved'));
+    expect(result.current.session!.id).toBe(betaId);
+    expect(result.current.error).toBe(null);
+  });
+});
+
+/**
+ * The other side of pinning: while a bound project's own folder is not live
+ * (its `/link` still in flight after a switch, rejected, or the link lagging on
+ * another project's folder) a write has no root to pin. It writes nothing and
+ * *says so*. The decision itself stands, as it does in an unbound project: the
+ * hook cannot tell a folder still linking from a rejected one, and refusing
+ * the decision would strand every approve in a project whose folder moved.
+ */
+describe('a bound project whose folder is not live writes nothing, out loud (BI-093)', () => {
+  async function boundAlpha() {
+    const fake = pinningImagegen({ 1: roundBatch(1, ['hero-001.jpg']) });
+    const { result } = renderHook(() => useWorkspace(fake.api));
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    await link(result, '/Code/alpha/imagegen');
+    const hero = await loadHero(result, 1);
+    const decision = () =>
+      result.current.session!.tasks.find((t) => t.id === hero.taskId)?.iterations[0]!.images[0]!
+        .decision;
+    return { fake, result, decision, ...hero };
+  }
+
+  it('keeps an approve in the project and says approved/ lacks it', async () => {
+    const { fake, result, decision, taskId, imageIds } = await boundAlpha();
+    fake.point(null);
+
+    await act(async () => result.current.setImageDecision(taskId, imageIds[0]!, 'approved'));
+
+    expect(decision()).toBe('approved');
+    expect(result.current.error).toMatch(/not linked right now.*approved\/ lacks hero-001\.jpg/);
+    expect(fake.writes).toEqual([]);
+  });
+
+  it('lets an approve be cleared and says approved/ still has it', async () => {
+    const { fake, result, decision, taskId, imageIds } = await boundAlpha();
+    await act(async () => result.current.setImageDecision(taskId, imageIds[0]!, 'approved'));
+    await waitFor(() => expect(fake.writes).toHaveLength(3));
+    fake.point(null);
+
+    await act(async () => result.current.setImageDecision(taskId, imageIds[0]!, 'discarded'));
+
+    expect(decision()).toBe('discarded');
+    expect(result.current.error).toMatch(/not linked right now.*approved\/ still has hero-001\.jpg/);
+    expect(fake.writes).toHaveLength(3);
+  });
+
+  it('never pins a live root that is another project’s folder', async () => {
+    const { fake, result, taskId, imageIds } = await boundAlpha();
+    fake.point('/Code/omega/imagegen');
+
+    await act(async () => result.current.setImageDecision(taskId, imageIds[0]!, 'approved'));
+    await act(async () => result.current.requestNextRound(taskId, imageIds[0]!, 'tighter'));
+
+    expect(fake.writes).toEqual([]);
+    expect(result.current.error).toMatch(/not linked right now.*next-round request was not saved/);
+  });
+
+  it('deletes the task but says its approved/ copies were left on disk', async () => {
+    const { fake, result, taskId, imageIds } = await boundAlpha();
+    await act(async () => result.current.setImageDecision(taskId, imageIds[0]!, 'approved'));
+    await waitFor(() => expect(fake.writes).toHaveLength(3));
+    fake.point(null);
+
+    await act(async () => result.current.deleteTask(taskId, { removeApproved: true }));
+
+    expect(result.current.session!.tasks.find((t) => t.id === taskId)).toBeUndefined();
+    expect(result.current.error).toMatch(/not linked right now.*still on disk/);
+    expect(fake.writes).toHaveLength(3);
+  });
+});
+
 describe('adopting the pre-BI-047 app-wide root', () => {
   it('binds it to the project open at first load, then forgets the key', async () => {
     localStorage.setItem('blastimage:imagegen-root', '/Code/legacy/imagegen');

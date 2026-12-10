@@ -222,6 +222,19 @@ function unreadableSessionReason(load: SessionLoad): string | null {
 }
 
 /**
+ * Why an imagegen write for a bound project wrote nothing (BI-093): its folder
+ * is not live — still being validated after a project switch, or rejected. The
+ * write is refused rather than sent to the folder that *is* live, so it has to
+ * say so; `consequence` names what the operator is left with.
+ */
+function folderNotLiveMessage(project: Session, consequence: string): string {
+  return (
+    `Project “${project.name}”'s folder (${project.imagegenRoot ?? ''}) is not linked right now, ` +
+    `so nothing was written to it — ${consequence}`
+  );
+}
+
+/**
  * What linking a folder did (BI-047). `owned` is the one case the operator has
  * to resolve: the folder belongs to another project, so nothing was linked and
  * nothing was ingested — the picker names the owner and offers to switch to it.
@@ -668,6 +681,29 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
   }
 
   /**
+   * The root an imagegen write operation on `project` pins for its whole run
+   * (BI-093): the live link, read once before any await, and only when it is
+   * the project's own folder. A bound project whose folder is not live — still
+   * linking after a switch, rejected, or momentarily another project's — gets
+   * `null`, so the operation writes nothing rather than into another repo.
+   */
+  function pinImagegenRoot(project: Session): string | null {
+    const live = imagegen.root;
+    return project.imagegenRoot && live !== project.imagegenRoot ? null : live;
+  }
+
+  /**
+   * Banner updates for an operation on `project`. A pinned operation can finish
+   * after the operator has switched away (BI-093); its outcome belongs to the
+   * project it ran for, not the one now on screen (the BI-089 rule).
+   */
+  function bannerFor(project: Session): (message: string | null) => void {
+    return (message) => {
+      if (sessionRef.current?.id === project.id) setError(message);
+    };
+  }
+
+  /**
    * Removes a task, optionally retracting what it promoted into the host repo
    * (BI-033). `removeApproved` is opt-in from the delete modal — the delete
    * itself never writes to disk, since the files belong to the user's repo.
@@ -680,14 +716,26 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
    */
   function deleteTask(taskId: ID, opts?: { removeApproved?: boolean }): void {
     if (!session) return;
-    const retract = opts?.removeApproved && imagegen.linked ? deleteSlugBreak(session, taskId) : null;
+    // Pinned here, before any await: the retraction must reach this project's
+    // folder even if the operator switches away mid-write (BI-093).
+    const root = pinImagegenRoot(session);
+    const retract = opts?.removeApproved && root ? deleteSlugBreak(session, taskId) : null;
     const orphaned = retract ? orphanedApprovedFilenames(session, taskId, retract) : [];
 
     const next = deleteTaskFrom(session, taskId);
     commit(next);
     if (activeTaskId === taskId) setActiveTaskId(next.tasks[0]?.id ?? null);
 
-    if (retract) void retractDeletedTask(retract, orphaned);
+    if (retract && root) void retractDeletedTask(session, root, retract, orphaned);
+    else if (opts?.removeApproved && !root && session.imagegenRoot) {
+      // After the commit, which clears the banner.
+      setError(
+        folderNotLiveMessage(
+          session,
+          'its approved/ copies and selection.json entries are still on disk.',
+        ),
+      );
+    }
   }
 
   /**
@@ -703,32 +751,37 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
    * from `batch.json`, which is the only way back from a mistaken delete.
    *
    * Runs after the session commit, so a failure surfaces in the error banner
-   * rather than blocking the delete the user already confirmed.
+   * rather than blocking the delete the user already confirmed. Every write
+   * goes to `root`, the folder pinned when the delete was confirmed (BI-093).
    */
   async function retractDeletedTask(
+    project: Session,
+    root: string,
     retract: DeleteSlugBreak,
     orphanedFilenames: string[],
   ): Promise<void> {
+    const report = bannerFor(project);
     for (const filename of orphanedFilenames) {
-      const removed = await imagegen.unpromoteApproved(filename);
+      const removed = await imagegen.unpromoteApproved(root, filename);
       if (!removed.ok) {
-        setError(removed.error);
+        report(removed.error);
         return;
       }
     }
     const selectedAt = new Date().toISOString();
     for (const round of retract.rounds) {
       const sel = await imagegen.writeSelection(
+        root,
         round,
         [buildSkipSelectionTask(retract.slug)],
         selectedAt,
       );
       if (!sel.ok) {
-        setError(sel.error);
+        report(sel.error);
         return;
       }
     }
-    setError(null);
+    report(null);
   }
 
   function setTaskPrompt(taskId: ID, basePrompt: string): void {
@@ -856,13 +909,20 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
    * decision field moves. (`handleImagegenUnapprove` deliberately uses the
    * *pre*-commit `session` instead, for the same reason in reverse: each
    * handler needs the state that makes its own guard correct.)
+   *
+   * The root is pinned before the first await and handed to all three disk
+   * calls (BI-093): a project switch while they are in flight re-points the
+   * live link, and reading it per call landed the copy and the entry in the
+   * other project's folder.
    */
   async function handleImagegenApprove(
     taskId: ID,
     imageId: ID,
     previous: ReviewDecision | undefined,
   ): Promise<void> {
-    if (!session || !imagegen.linked) return;
+    if (!session) return;
+    const root = pinImagegenRoot(session);
+    const report = bannerFor(session);
     const hit = findGeneratedImage(session, taskId, imageId);
     if (!hit) return;
     const round = roundNumberFromImageUrl(hit.image.url) ?? session.currentRound ?? null;
@@ -878,11 +938,24 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
       }
     };
 
+    if (!root) {
+      // Without a live folder the approve stands in the project only, as it
+      // always has. A bound project says so: the hook cannot tell a folder still
+      // linking from one that was rejected, and refusing the decision would
+      // strand every approve in a project whose folder has moved.
+      if (session.imagegenRoot) {
+        setError(
+          folderNotLiveMessage(session, `the approve is saved in the project only; approved/ lacks ${keeper}.`),
+        );
+      }
+      return;
+    }
+
     // approved/ is flat and filename-keyed: the same task approved from two
     // rounds lands on one name. Ask before replacing a different image there.
-    const conflict = await imagegen.approvedConflict(round, keeper);
+    const conflict = await imagegen.approvedConflict(root, round, keeper);
     if (!conflict.ok) {
-      setError(conflict.error);
+      report(conflict.error);
       return;
     }
     if (conflict.value) {
@@ -899,20 +972,20 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
 
     const slug = slugify(hit.task.name);
     const selectedAt = new Date().toISOString();
-    const promote = await imagegen.promoteApproved(round, keeper);
+    const promote = await imagegen.promoteApproved(root, round, keeper);
     if (!promote.ok) {
       // Roll back before surfacing: commit() clears the error banner.
       rollbackDecision();
-      setError(promote.error);
+      report(promote.error);
       return;
     }
     const sel = await imagegen.writeSelection(
+      root,
       round,
       [buildApproveSelectionTask(slug, keeper)],
       selectedAt,
     );
-    if (!sel.ok) setError(sel.error);
-    else setError(null);
+    report(sel.ok ? null : sel.error);
   }
 
   /**
@@ -924,15 +997,28 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
    * entry per slug and `approved/` is a flat filename namespace — so both writes
    * are guarded against a sibling approval that still needs them. `session` here
    * is the pre-commit state, so excluding `imageId` yields exactly the set that
-   * remains approved after the clear.
+   * remains approved after the clear. Both writes go to the root pinned on
+   * entry, as in {@link handleImagegenApprove} (BI-093).
    */
   async function handleImagegenUnapprove(taskId: ID, imageId: ID): Promise<void> {
-    if (!session || !imagegen.linked) return;
+    if (!session) return;
+    const root = pinImagegenRoot(session);
+    const report = bannerFor(session);
     const hit = findGeneratedImage(session, taskId, imageId);
     if (!hit) return;
     const round = roundNumberFromImageUrl(hit.image.url) ?? session.currentRound ?? null;
     const keeper = roundImageFilenameFromUrl(hit.image.url);
     if (round === null || !keeper) return;
+    if (!root) {
+      // The mirror of the approve path: the clear stands, and a bound project
+      // says what its disk still holds.
+      if (session.imagegenRoot) {
+        setError(
+          folderNotLiveMessage(session, `the approve is cleared in the project only; approved/ still has ${keeper}.`),
+        );
+      }
+      return;
+    }
     const remaining = buildApprovedImages(session).filter((a) => a.imageId !== imageId);
 
     // Another approved image of this round maps to the same flat approved/ name.
@@ -940,9 +1026,9 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
       (a) => roundImageFilenameFromUrl(a.url) === keeper,
     );
     if (!filenameStillUsed) {
-      const removed = await imagegen.unpromoteApproved(keeper);
+      const removed = await imagegen.unpromoteApproved(root, keeper);
       if (!removed.ok) {
-        setError(removed.error);
+        report(removed.error);
         return;
       }
     }
@@ -952,17 +1038,17 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
       (a) => a.taskId === taskId && roundNumberFromImageUrl(a.url) === round,
     );
     if (slugStillApproved) {
-      setError(null);
+      report(null);
       return;
     }
     const slug = slugify(hit.task.name);
     const sel = await imagegen.writeSelection(
+      root,
       round,
       [buildSkipSelectionTask(slug)],
       new Date().toISOString(),
     );
-    if (!sel.ok) setError(sel.error);
-    else setError(null);
+    report(sel.ok ? null : sel.error);
   }
 
   function setImageDecision(taskId: ID, imageId: ID, decision: ReviewDecision): void {
@@ -999,9 +1085,15 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
 
   async function requestNextRound(taskId: ID, imageId: ID, nextPrompt: string): Promise<void> {
     if (!session) return;
-    if (!imagegen.linked) {
+    const project = session;
+    const root = pinImagegenRoot(project); // pinned like the approve path (BI-093)
+    if (!root) {
       setNotice(null);
-      setError(UNLINKED_FOLDER_MESSAGE);
+      setError(
+        project.imagegenRoot
+          ? folderNotLiveMessage(project, 'the next-round request was not saved.')
+          : UNLINKED_FOLDER_MESSAGE,
+      );
       return;
     }
     const hit = findGeneratedImage(session, taskId, imageId);
@@ -1021,7 +1113,9 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
     const isClip = mediaKindFromPath(keeper) === 'video';
     const base = isClip ? hit.image.prompt : hit.task.basePrompt;
     const entry = buildIterateSelectionTask(slug, keeper, base, trimmed);
-    const result = await imagegen.writeSelection(round, [entry], new Date().toISOString());
+    const result = await imagegen.writeSelection(root, round, [entry], new Date().toISOString());
+    // The ack belongs to the project that asked (BI-093).
+    if (sessionRef.current?.id !== project.id) return;
     if (!result.ok) {
       setNotice(null);
       setError(result.error);

@@ -8,7 +8,6 @@ See [.flaitron/core/SPEC.md](core/SPEC.md) for the canonical workflow contract.
 
 ## High
 
-- [ ] **BI-093** [!critical] [heavy]🧠 | pin-imagegen-root — an approve, an approve undo, or a delete's opt-in retraction re-reads the live linked root at every awaited disk call, and `setLinkedRoot` leaves the previous project's root live while the next `/link` is in flight — so a project switch mid-operation lands `approved/` copies/deletes and `selection.json` writes in the other project's folder (BI-047 invariant; scratch probe: an approve started in A wrote both to B's root). Pin the root per operation (capture it at the start of `handleImagegenApprove` / `handleImagegenUnapprove` / `retractDeletedTask` and pass it through an explicit-root `ImagegenApi` write path) and clear the live root synchronously when `setLinkedRoot` changes folders; add a `useWorkspace` regression test with a deferred `approvedConflict` and a mid-flight `switchSession`. Surfaced by audit 2026-12-10 (Finding #1, Critical).
 - [ ] **BI-094** [moderate]🧩 [unattended] | ref-upload-stale-session — uploading several reference images at once keeps only the last: `ReferenceLibrary`'s `ingest` loop calls one captured `addRefImage`, which commits onto the render-time `session` closure, so each add overwrites the one before (scratch probe: 3 files → library holds `c.png` only). Make `useWorkspace`'s commit mutators build from `sessionRef.current` (as `setCurrentRound` / `loadRound` already do) and add a hook test that adds two refs through one captured callback. Surfaced by audit 2026-12-10 (Finding #2, High).
 
 ## Medium
@@ -27,6 +26,7 @@ See [.flaitron/core/SPEC.md](core/SPEC.md) for the canonical workflow contract.
 
 ## Completed
 
+- [x] **BI-093** [!critical] [heavy]🧠 | pin-imagegen-root — Completed 2026-12-10.
 - [x] **DEPLOY-016** [light] | dev-audit-cross-spawn-ws — Completed 2026-12-04.
 - [x] **BI-092** [light]🔧 [unattended] | app-frame-ancestors — Completed 2026-12-04.
 - [x] **DEPLOY-015** [light] | next-16-4-5 — Completed 2026-12-04.

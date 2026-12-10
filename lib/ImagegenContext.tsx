@@ -78,7 +78,9 @@ export interface ImagegenApi {
    * pointing at whatever was live before — a project whose folder has moved must
    * not silently inherit the previous project's. The latest call wins (BI-061):
    * one overtaken while its `/link` request was in flight comes back
-   * `superseded` and leaves the link alone.
+   * `superseded` and leaves the link alone. Handed a different folder, it
+   * clears the live root *before* that request (BI-093), so nothing reads the
+   * previous project's folder while the next one is still being validated.
    */
   setLinkedRoot: (path: string | null) => Promise<LinkResult>;
   /** Subdirectories of `path` for the picker's tree; absent `path` starts at home (BI-046). */
@@ -87,16 +89,28 @@ export interface ImagegenApi {
   suggestRoots: () => Promise<string[]>;
   listRounds: () => Promise<RoundSummary[]>;
   readRound: (round: number) => Promise<Result<RoundBatch>>;
+  /*
+   * The writes below take their root explicitly instead of reading the live
+   * link (BI-093). An approve, an undo, or a delete's retraction spans several
+   * awaited calls, and a project switch between them re-points the link — so
+   * each operation pins the root it started under and hands it to every write,
+   * keeping `approved/` and `selection.json` in the repo the project came from.
+   */
   writeSelection: (
+    root: string,
     round: number,
     tasks: RoundSelectionTask[],
     selectedAt: string,
   ) => Promise<Result<void>>;
-  promoteApproved: (round: number, keeperFilename: string) => Promise<Result<void>>;
+  promoteApproved: (root: string, round: number, keeperFilename: string) => Promise<Result<void>>;
   /** Inverse of {@link ImagegenApi.promoteApproved} — clears a mis-clicked approve (BI-030.2). */
-  unpromoteApproved: (keeperFilename: string) => Promise<Result<void>>;
+  unpromoteApproved: (root: string, keeperFilename: string) => Promise<Result<void>>;
   /** True when {@link ImagegenApi.promoteApproved} would replace a different image (BI-032). */
-  approvedConflict: (round: number, keeperFilename: string) => Promise<Result<boolean>>;
+  approvedConflict: (
+    root: string,
+    round: number,
+    keeperFilename: string,
+  ) => Promise<Result<boolean>>;
   resolveDisplayUrl: (url: string) => Promise<string>;
   /**
    * Bumped whenever a round is (re)loaded, so images already on screen re-resolve
@@ -140,6 +154,10 @@ export function ImagegenProvider({ children }: { children: ReactNode }) {
         apply(null);
         return { ok: true, value: null };
       }
+      // A different folder stops serving the old one now, not when `/link`
+      // answers: until then the previous project's root would still be live
+      // under the project the operator just opened (BI-093).
+      if (path !== rootRef.current) apply(null);
       const result = await linkImagegenRoot(path);
       if (call !== linkCallRef.current) {
         return { ok: false, error: `Linking ${path} was overtaken by a later link.`, superseded: true };
@@ -174,43 +192,32 @@ export function ImagegenProvider({ children }: { children: ReactNode }) {
     return readRoundBatch(root, round);
   }, []);
 
+  // Writes go to the root the caller pinned, never `rootRef` (BI-093).
   const writeSelection = useCallback(
-    async (
+    (
+      root: string,
       round: number,
       tasks: RoundSelectionTask[],
       selectedAt: string,
-    ): Promise<Result<void>> => {
-      const root = rootRef.current;
-      if (!root) return { ok: false, error: UNLINKED };
-      return writeRoundSelectionRequest(root, round, tasks, selectedAt);
-    },
+    ): Promise<Result<void>> => writeRoundSelectionRequest(root, round, tasks, selectedAt),
     [],
   );
 
   const promoteApproved = useCallback(
-    async (round: number, keeperFilename: string): Promise<Result<void>> => {
-      const root = rootRef.current;
-      if (!root) return { ok: false, error: UNLINKED };
-      return promoteApprovedRequest(root, round, keeperFilename);
-    },
+    (root: string, round: number, keeperFilename: string): Promise<Result<void>> =>
+      promoteApprovedRequest(root, round, keeperFilename),
     [],
   );
 
   const unpromoteApproved = useCallback(
-    async (keeperFilename: string): Promise<Result<void>> => {
-      const root = rootRef.current;
-      if (!root) return { ok: false, error: UNLINKED };
-      return removeApprovedRequest(root, keeperFilename);
-    },
+    (root: string, keeperFilename: string): Promise<Result<void>> =>
+      removeApprovedRequest(root, keeperFilename),
     [],
   );
 
   const approvedConflict = useCallback(
-    async (round: number, keeperFilename: string): Promise<Result<boolean>> => {
-      const root = rootRef.current;
-      if (!root) return { ok: false, error: UNLINKED };
-      return approvedConflictRequest(root, round, keeperFilename);
-    },
+    (root: string, round: number, keeperFilename: string): Promise<Result<boolean>> =>
+      approvedConflictRequest(root, round, keeperFilename),
     [],
   );
 

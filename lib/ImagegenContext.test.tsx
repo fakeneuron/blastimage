@@ -80,6 +80,18 @@ async function linkedHook() {
   return result;
 }
 
+/** Holds the next `/link` response open until `release()`. */
+async function slowLink(root: string): Promise<() => void> {
+  const client = await import('./imagegenClient');
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  vi.mocked(client.linkImagegenRoot).mockImplementationOnce(async () => {
+    await gate;
+    return { ok: true as const, value: root };
+  });
+  return release;
+}
+
 describe('resolveDisplayUrl (BI-045)', () => {
   it('points an imagegen: URL at the file route under the linked root', async () => {
     const result = await linkedHook();
@@ -141,23 +153,41 @@ describe('blobEpoch busts a reloaded round (BI-042.2 · BI-045)', () => {
 });
 
 describe('unlinked operations report the link prompt', () => {
-  it('fails every folder operation with the sidebar hint', async () => {
+  it('fails every live-link read with the sidebar hint', async () => {
     const { result } = renderHook(() => useImagegen(), { wrapper: Wrapper });
     expect(result.current.linked).toBe(false);
 
-    const outcomes = await Promise.all([
-      result.current.readRound(1),
-      result.current.writeSelection(1, [], 'now'),
-      result.current.promoteApproved(1, 'hero.png'),
-      result.current.unpromoteApproved('hero.png'),
-      result.current.approvedConflict(1, 'hero.png'),
+    const outcome = await result.current.readRound(1);
+
+    expect(outcome.ok).toBe(false);
+    if (!outcome.ok) expect(outcome.error).toMatch(/Link your imagegen folder first/);
+    expect(await result.current.listRounds()).toEqual([]);
+  });
+});
+
+/**
+ * Writes take the root their operation pinned, not the live link (BI-093): an
+ * approve spans several awaited calls, and a project switch between them
+ * re-points the link at another repo's folder.
+ */
+describe('writes go to the root they are handed (BI-093)', () => {
+  it('sends every write to the explicit root, even with another folder live', async () => {
+    const client = await import('./imagegenClient');
+    const result = await linkedHook();
+    expect(result.current.root).toBe(hoisted.root);
+    const pinned = '/Code/alpha/imagegen';
+
+    await Promise.all([
+      result.current.writeSelection(pinned, 1, [], 'now'),
+      result.current.promoteApproved(pinned, 1, 'hero.png'),
+      result.current.unpromoteApproved(pinned, 'hero.png'),
+      result.current.approvedConflict(pinned, 1, 'hero.png'),
     ]);
 
-    for (const outcome of outcomes) {
-      expect(outcome.ok).toBe(false);
-      if (!outcome.ok) expect(outcome.error).toMatch(/Link your imagegen folder first/);
-    }
-    expect(await result.current.listRounds()).toEqual([]);
+    expect(vi.mocked(client.writeRoundSelection)).toHaveBeenLastCalledWith(pinned, 1, [], 'now');
+    expect(vi.mocked(client.promoteApproved)).toHaveBeenLastCalledWith(pinned, 1, 'hero.png');
+    expect(vi.mocked(client.removeApproved)).toHaveBeenLastCalledWith(pinned, 'hero.png');
+    expect(vi.mocked(client.approvedConflict)).toHaveBeenLastCalledWith(pinned, 1, 'hero.png');
   });
 });
 
@@ -218,18 +248,6 @@ describe('setLinkedRoot (BI-046 · BI-047)', () => {
  * the one they opened (BI-061). The latest call owns the link.
  */
 describe('setLinkedRoot is latest-call-wins (BI-061)', () => {
-  /** Holds the next `/link` response open until `release()`. */
-  async function slowLink(root: string): Promise<() => void> {
-    const client = await import('./imagegenClient');
-    let release!: () => void;
-    const gate = new Promise<void>((r) => (release = r));
-    vi.mocked(client.linkImagegenRoot).mockImplementationOnce(async () => {
-      await gate;
-      return { ok: true as const, value: root };
-    });
-    return release;
-  }
-
   it('lets an unlink issued while a link is in flight stand', async () => {
     const { result } = renderHook(() => useImagegen(), { wrapper: Wrapper });
     const release = await slowLink('/old/imagegen');
@@ -263,6 +281,47 @@ describe('setLinkedRoot is latest-call-wins (BI-061)', () => {
     const outcome = await act(async () => slow);
 
     expect(outcome).toMatchObject({ ok: false, superseded: true });
+    expect(result.current.root).toBe(hoisted.root);
+  });
+});
+
+/**
+ * BI-061 made a slow `/link` lose to a later call, but the previous folder
+ * stayed live until the new one answered — long enough for a write to land in
+ * the project the operator had just left (BI-093).
+ */
+describe('setLinkedRoot stops serving the old folder at once (BI-093)', () => {
+  it('clears the live root while a link to a different folder is in flight', async () => {
+    const result = await linkedHook();
+    const release = await slowLink('/Code/beta/imagegen');
+
+    let pending!: Promise<Awaited<ReturnType<ImagegenApi['setLinkedRoot']>>>;
+    act(() => {
+      pending = result.current.setLinkedRoot('/Code/beta/imagegen');
+    });
+
+    expect(result.current.root).toBe(null);
+    expect(result.current.linked).toBe(false);
+    expect(await result.current.listRounds()).toEqual([]);
+
+    release();
+    await act(async () => pending);
+    expect(result.current.root).toBe('/Code/beta/imagegen');
+  });
+
+  it('keeps serving the folder while it is re-linked to itself', async () => {
+    const result = await linkedHook();
+    const release = await slowLink(hoisted.root);
+
+    let pending!: Promise<Awaited<ReturnType<ImagegenApi['setLinkedRoot']>>>;
+    act(() => {
+      pending = result.current.setLinkedRoot(hoisted.root);
+    });
+
+    expect(result.current.root).toBe(hoisted.root);
+
+    release();
+    await act(async () => pending);
     expect(result.current.root).toBe(hoisted.root);
   });
 });
