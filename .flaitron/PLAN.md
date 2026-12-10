@@ -8,13 +8,17 @@ See [.flaitron/core/SPEC.md](core/SPEC.md) for the canonical workflow contract.
 
 ## High
 
+- [ ] **BI-093** [!critical] [heavy]🧠 | pin-imagegen-root — an approve, an approve undo, or a delete's opt-in retraction re-reads the live linked root at every awaited disk call, and `setLinkedRoot` leaves the previous project's root live while the next `/link` is in flight — so a project switch mid-operation lands `approved/` copies/deletes and `selection.json` writes in the other project's folder (BI-047 invariant; scratch probe: an approve started in A wrote both to B's root). Pin the root per operation (capture it at the start of `handleImagegenApprove` / `handleImagegenUnapprove` / `retractDeletedTask` and pass it through an explicit-root `ImagegenApi` write path) and clear the live root synchronously when `setLinkedRoot` changes folders; add a `useWorkspace` regression test with a deferred `approvedConflict` and a mid-flight `switchSession`. Surfaced by audit 2026-12-10 (Finding #1, Critical).
+- [ ] **BI-094** [moderate]🧩 [unattended] | ref-upload-stale-session — uploading several reference images at once keeps only the last: `ReferenceLibrary`'s `ingest` loop calls one captured `addRefImage`, which commits onto the render-time `session` closure, so each add overwrites the one before (scratch probe: 3 files → library holds `c.png` only). Make `useWorkspace`'s commit mutators build from `sessionRef.current` (as `setCurrentRound` / `loadRound` already do) and add a hook test that adds two refs through one captured callback. Surfaced by audit 2026-12-10 (Finding #2, High).
+
 ## Medium
 
-(none)
+- [ ] **BI-095** [light]🔧 [unattended] | remote-blob-status — `resolveImageBlob` (`lib/imageBlob.ts`) returns `res.blob()` for a non-`imagegen:` URL without checking `res.ok`, so an expired or 404 remote image exports as an error page named `<slug>-<id8>.jpg` and counts as written; throw on `!res.ok` as the `imagegen:` branch does, with a test. Surfaced by audit 2026-12-10 (Finding #3, Medium).
 
 ## Low
 
-(none)
+- [ ] **BI-096** [light]🔧 | imagegen-fs-hygiene — in `lib/imagegenServerFs.ts`: `approvedConflict` tells a confinement refusal from "nothing to replace" by the `'Path escapes'` message prefix and treats every other read failure as no conflict, so BI-032's confirm can be skipped — classify by an `ENOENT` check instead; derive both `mkdir` paths from the resolved target (`dirname(target.value)`) rather than `join(root, …)`; export one round-folder regex from `lib/imagegenUrl.ts` for both `imagegenServerFs.ts` and `terminalRound.ts`. Surfaced by audit 2026-12-10 (Findings #4–#6, Low).
+- [ ] **BI-097** [light]🔧 [unattended] | blob-url-vestiges — drop the no-op `retainDisplayUrl` (`ImagegenApi` member, provider, `NOOP_IMAGEGEN` stub) and `ResolvedImage`'s `blob:`-gated retain effect, unfed since BI-045; rewrite `ResolvedImage`'s header and inline comments (folder handle, provider-revoked blob URLs, LRU eviction) to the route-URL + `blobEpoch` cache-buster model; fix `lib/imageBlob.ts`'s "binds the root once", `lib/imagegenClient.ts`'s "every function returns `Result<T>`", and `e2e/helpers.ts`'s testing-contract pointer to `CLAUDE.md` (now `AGENTS.md` §Stack). Surfaced by audit 2026-12-10 (Findings #7–#9, Medium).
 
 ## Future Opportunities
 
