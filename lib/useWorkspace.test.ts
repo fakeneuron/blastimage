@@ -1786,6 +1786,40 @@ describe('a switched-away write failure waits for its project (BI-100)', () => {
     expect(result.current.error).not.toContain(betaBanner);
   });
 
+  it.each([
+    ['ingests nothing', false],
+    ['ingests a new round', true],
+  ] as const)(
+    'keeps a reopened project’s kept failure when the auto-load %s (BI-106)',
+    async (_label, newRound) => {
+      const batches: Record<number, RoundBatch> = { 1: roundBatch(1, ['hero-001.jpg']) };
+      const fake = pinningImagegen(batches);
+      const { result, betaId, alphaId, taskId, imageIds } = await twoProjects(fake);
+      const release = fake.hold('writeSelection');
+      fake.fail('writeSelection');
+
+      let request!: Promise<void>;
+      await act(async () => {
+        request = result.current.requestNextRound(taskId, imageIds[0]!, 'tighter');
+      });
+      await switchTo(result, fake.live, betaId, BETA);
+      await act(async () => {
+        release();
+        await request;
+      });
+      await switchTo(result, fake.live, alphaId, ALPHA);
+      await waitFor(() => expect(result.current.error).toMatch(/writeSelection failed/));
+
+      // What Workspace's auto-load effect runs once the reopen's link lands.
+      if (newRound) batches[2] = roundBatch(2, ['hero-002.jpg']);
+      await act(async () => {
+        await result.current.loadRound();
+      });
+
+      expect(result.current.error).toMatch(/writeSelection failed/);
+    },
+  );
+
   it('keeps a failure that lands while the switch away is still loading (BI-105)', async () => {
     const fake = pinningImagegen({ 1: roundBatch(1, ['hero-001.jpg']) });
     const { result, betaId, alphaId, taskId, imageIds } = await twoProjects(fake);

@@ -555,8 +555,8 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
    * await — concurrent generate() commits (BI-015 fires all tasks at once)
    * chain off the latest session instead of silently dropping all but the last.
    */
-  function commit(next: Session): void {
-    setError(null);
+  function commit(next: Session, opts?: { keepBanner?: boolean }): void {
+    if (!opts?.keepBanner) setError(null);
     sessionRef.current = next;
     setSession(next);
     void (async () => {
@@ -1534,15 +1534,15 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
     }
     const latest = rounds[rounds.length - 1]!;
     if (next.currentRound == null) next = setCurrentRoundOn(next, latest);
-    if (next !== latestSession) commit(next);
-    // After the commit, which clears the banner: a read that failed after
-    // earlier rounds landed still says so.
+    // A load only reports failures (the bannerFor rule, BI-106): the reopen's
+    // auto-load runs right after switchSession shows a kept failure, and neither
+    // its commit nor its success may wipe it.
+    if (next !== latestSession) commit(next, { keepBanner: true });
     if (failure !== null) {
       setError(failure);
       return null;
     }
     if (ingestedAny && lastIds[0]) setActiveTaskId(lastIds[0]);
-    setError(null);
     return ingestedAny ? lastIds : [];
   }
 
