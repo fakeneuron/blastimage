@@ -21,6 +21,7 @@ import { useWorkspace } from './useWorkspace';
 import type { ImagegenApi } from './ImagegenContext';
 import { ROUND_BATCH_SCHEMA_VERSION, type RoundBatch } from './roundBatch';
 import type { RoundSelectionTask } from './roundSelection';
+import { persistence } from './persistence';
 import { loadSession } from './storage';
 import { newRefImage } from './workspace';
 import { SCHEMA_VERSION, type Session } from './types';
@@ -1653,6 +1654,7 @@ describe('a switched-away write failure waits for its project (BI-100)', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   /** Beta linked, then Alpha linked with Hero loaded and open. */
@@ -1674,13 +1676,23 @@ describe('a switched-away write failure waits for its project (BI-100)', () => {
     await waitFor(() => expect(live()).toBe(root));
   }
 
-  function decision(result: Hook, taskId: string, imageId: string) {
-    return result.current.session!.tasks
+  function decisionIn(session: Session, taskId: string, imageId: string) {
+    return session.tasks
       .find((t) => t.id === taskId)
       ?.iterations[0]!.images.find((img) => img.id === imageId)?.decision;
   }
 
-  it('shows an approve’s failed promote on reopen, and says the approve still stands', async () => {
+  function decision(result: Hook, taskId: string, imageId: string) {
+    return decisionIn(result.current.session!, taskId, imageId);
+  }
+
+  /** The decision in the project's stored copy, read straight from localStorage. */
+  function storedDecision(projectId: string, taskId: string, imageId: string) {
+    const stored = loadSession(projectId);
+    return stored.status === 'ok' ? decisionIn(stored.session, taskId, imageId) : undefined;
+  }
+
+  it('shows an approve’s failed promote on reopen, with the approve rolled back (BI-101)', async () => {
     const fake = pinningImagegen({ 1: roundBatch(1, ['hero-001.jpg']) });
     const { result, betaId, alphaId, taskId, imageIds } = await twoProjects(fake);
     const release = fake.hold('approvedConflict');
@@ -1689,15 +1701,15 @@ describe('a switched-away write failure waits for its project (BI-100)', () => {
     await act(async () => result.current.setImageDecision(taskId, imageIds[0]!, 'approved'));
     await switchTo(result, fake.live, betaId, BETA);
     await act(async () => release());
-    await waitFor(() => expect(fake.writes.map((w) => w.op)).toContain('promoteApproved'));
+    await waitFor(() => expect(storedDecision(alphaId, taskId, imageIds[0]!)).toBe('undecided'));
     expect(result.current.error).toBe(null);
 
     await switchTo(result, fake.live, alphaId, ALPHA);
 
     await waitFor(() => expect(result.current.error).toMatch(/promoteApproved failed/));
     expect(result.current.error).toMatch(/while this project was closed/i);
-    expect(result.current.error).toMatch(/hero-001\.jpg is still marked approved.*approved\/ lacks it/);
-    expect(decision(result, taskId, imageIds[0]!)).toBe('approved');
+    expect(result.current.error).not.toMatch(/still marked approved/);
+    expect(decision(result, taskId, imageIds[0]!)).toBe('undecided');
 
     // Shown once: once dismissed, the next reopen is clean.
     await act(async () => result.current.dismissError());
@@ -1792,7 +1804,7 @@ describe('a switched-away write failure waits for its project (BI-100)', () => {
     expect(result.current.error).toMatch(/promoteApproved failed/);
   });
 
-  it('says a cancelled overwrite left the approve standing when its project was closed', async () => {
+  it('rolls back a cancelled overwrite in its closed project, silently (BI-101)', async () => {
     const asked = stubConfirm(false);
     const fake = pinningImagegen({ 1: roundBatch(1, ['hero-001.jpg']) });
     const { result, betaId, alphaId, taskId, imageIds } = await twoProjects(fake);
@@ -1804,15 +1816,108 @@ describe('a switched-away write failure waits for its project (BI-100)', () => {
     await act(async () => release());
     await waitFor(() => expect(asked).toHaveLength(1));
     expect(asked[0]).toContain('in project “Alpha”');
+    await waitFor(() => expect(storedDecision(alphaId, taskId, imageIds[0]!)).toBe('undecided'));
     expect(result.current.error).toBe(null);
 
     await switchTo(result, fake.live, alphaId, ALPHA);
 
+    expect(decision(result, taskId, imageIds[0]!)).toBe('undecided');
+    expect(result.current.error).toBe(null);
+    expect(fake.writes.map((w) => w.op)).toEqual(['approvedConflict']);
+  });
+
+  it('keeps both of two closed-project rollbacks whose loads overlap', async () => {
+    stubConfirm(false);
+    const fake = pinningImagegen({ 1: roundBatch(1, ['hero-001.jpg', 'hero-002.jpg']) });
+    const { result, betaId, alphaId, taskId, imageIds } = await twoProjects(fake);
+    fake.conflicts.push('hero-001.jpg', 'hero-002.jpg');
+    const releaseFirst = fake.hold('approvedConflict');
+    await act(async () => result.current.setImageDecision(taskId, imageIds[0]!, 'approved'));
+    const releaseSecond = fake.hold('approvedConflict');
+    await act(async () => result.current.setImageDecision(taskId, imageIds[1]!, 'approved'));
+    await switchTo(result, fake.live, betaId, BETA);
+
+    // Both cancels load Alpha's stored copy before either saves it.
+    await act(async () => {
+      releaseFirst();
+      releaseSecond();
+    });
+
+    await waitFor(() => expect(storedDecision(alphaId, taskId, imageIds[0]!)).toBe('undecided'));
+    expect(storedDecision(alphaId, taskId, imageIds[1]!)).toBe('undecided');
+  });
+
+  it('leaves a closed project’s stored decision alone once it is no longer approved', async () => {
+    const fake = pinningImagegen({ 1: roundBatch(1, ['hero-001.jpg']) });
+    const { result, betaId, alphaId, taskId, imageIds } = await twoProjects(fake);
+    const release = fake.hold('approvedConflict');
+    fake.fail('promoteApproved');
+
+    await act(async () => result.current.setImageDecision(taskId, imageIds[0]!, 'approved'));
+    await switchTo(result, fake.live, betaId, BETA);
+    // Something else moved the stored decision on while the approve was in flight.
+    const stored = loadSession(alphaId);
+    if (stored.status !== 'ok') throw new Error('Alpha not stored');
+    const task = stored.session.tasks.find((t) => t.id === taskId)!;
+    task.iterations[0]!.images[0]!.decision = 'kept';
+    await persistence.saveSession(stored.session);
+    await act(async () => release());
+    await waitFor(() => expect(fake.writes.map((w) => w.op)).toContain('promoteApproved'));
+
+    await switchTo(result, fake.live, alphaId, ALPHA);
+
+    await waitFor(() => expect(result.current.error).toMatch(/promoteApproved failed/));
+    expect(decision(result, taskId, imageIds[0]!)).toBe('kept');
+  });
+
+  it('applies a rollback saved after a reopen had already read the stored copy', async () => {
+    const fake = pinningImagegen({ 1: roundBatch(1, ['hero-001.jpg']) });
+    const { result, betaId, alphaId, taskId, imageIds } = await twoProjects(fake);
+    const release = fake.hold('approvedConflict');
+    fake.fail('promoteApproved');
+    await act(async () => result.current.setImageDecision(taskId, imageIds[0]!, 'approved'));
+    await switchTo(result, fake.live, betaId, BETA);
+
+    // The reopen reads Alpha (still approved), then waits before opening it...
+    const setActive = persistence.setActiveSessionId.bind(persistence);
+    let releaseActive!: () => void;
+    const held = new Promise<void>((r) => (releaseActive = r));
+    vi.spyOn(persistence, 'setActiveSessionId').mockImplementationOnce(async (id) => {
+      await held;
+      return setActive(id);
+    });
+    await act(async () => result.current.switchSession(alphaId));
+    // ...while the failed promote rolls the stored copy back.
+    await act(async () => release());
+    await waitFor(() => expect(storedDecision(alphaId, taskId, imageIds[0]!)).toBe('undecided'));
+    expect(result.current.session!.id).toBe(betaId);
+    await act(async () => releaseActive());
+
+    await waitFor(() => expect(result.current.session!.id).toBe(alphaId));
+    expect(decision(result, taskId, imageIds[0]!)).toBe('undecided');
+    await waitFor(() => expect(result.current.error).toMatch(/promoteApproved failed/));
+    // The stale copy it read was not saved back over the rollback.
+    expect(storedDecision(alphaId, taskId, imageIds[0]!)).toBe('undecided');
+  });
+
+  it('says the approve still stands when the stored rollback cannot be saved', async () => {
+    const fake = pinningImagegen({ 1: roundBatch(1, ['hero-001.jpg']) });
+    const { result, betaId, alphaId, taskId, imageIds } = await twoProjects(fake);
+    const release = fake.hold('approvedConflict');
+    fake.fail('promoteApproved');
+
+    await act(async () => result.current.setImageDecision(taskId, imageIds[0]!, 'approved'));
+    await switchTo(result, fake.live, betaId, BETA);
+    vi.spyOn(persistence, 'saveSession').mockResolvedValueOnce({ ok: false, error: 'quota' });
+    await act(async () => release());
+    await waitFor(() => expect(fake.writes.map((w) => w.op)).toContain('promoteApproved'));
+
+    await switchTo(result, fake.live, alphaId, ALPHA);
+
     await waitFor(() =>
-      expect(result.current.error).toMatch(/cancelled; hero-001\.jpg is still marked approved/),
+      expect(result.current.error).toMatch(/hero-001\.jpg is still marked approved.*approved\/ lacks it/),
     );
     expect(decision(result, taskId, imageIds[0]!)).toBe('approved');
-    expect(fake.writes.map((w) => w.op)).toEqual(['approvedConflict']);
   });
 });
 

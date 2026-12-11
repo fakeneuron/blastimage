@@ -439,6 +439,12 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
   // shown: the link sync can clear or replace the banner, so a failure landing
   // in that window is kept too, not shown and lost (BI-100).
   const reopeningRef = useRef<ID | null>(null);
+  // Approve rollbacks saved into a closed project's stored copy, by project id,
+  // until it is reopened (BI-101). A reopen that read storage before the save
+  // would otherwise open the stale, still-approved copy and save it back.
+  const pendingRollbacksRef = useRef(
+    new Map<ID, { taskId: ID; imageId: ID; previous: ReviewDecision | undefined }[]>(),
+  );
 
   // True while the Folder export's download fallback is still clicking (BI-088).
   const bundleDownloadingRef = useRef(false);
@@ -624,10 +630,17 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
       }
       await persistence.setActiveSessionId(id);
       reopeningRef.current = id;
-      sessionRef.current = loaded.session;
-      setSession(loaded.session);
-      setActiveTaskId(loaded.session.tasks[0]?.id ?? null);
-      const adopted = await syncImagegenLink(loaded.session);
+      // Rollbacks saved after the load above are missing from it (BI-101).
+      const opened = withPendingRollbacks(loaded.session);
+      pendingRollbacksRef.current.delete(id);
+      if (opened === loaded.session) {
+        sessionRef.current = opened;
+        setSession(opened);
+      } else {
+        commit(opened); // persists the rollback over the stale stored copy
+      }
+      setActiveTaskId(opened.tasks[0]?.id ?? null);
+      const adopted = await syncImagegenLink(opened);
       if (adopted) commit(adopted);
       // After the link sync, which can set its own error and whose commit clears
       // the banner (BI-100). Only if this project is still the open one.
@@ -897,7 +910,8 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
         const origin = await persistence.loadSession(session.id);
         if (origin.status === 'ok') {
           const res = await persistence.saveSession(
-            appendIterationTo(origin.session, taskId, draft),
+            // Keeps a closed-project approve rollback this load may predate (BI-101).
+            appendIterationTo(withPendingRollbacks(origin.session), taskId, draft),
           );
           if (res.ok) setSessions(await persistence.listSessions());
           else setError(res.error);
@@ -946,6 +960,32 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
   }
 
   /**
+   * Undoes one approve in `sess`, returning `sess` itself when the image is no
+   * longer approved: a decision the user changed after it is theirs to keep.
+   */
+  function undoApprove(
+    sess: Session,
+    taskId: ID,
+    imageId: ID,
+    previous: ReviewDecision | undefined,
+  ): Session {
+    if (findGeneratedImage(sess, taskId, imageId)?.image.decision !== 'approved') return sess;
+    return setImageDecisionOn(sess, taskId, imageId, previous ?? 'undecided');
+  }
+
+  /**
+   * `sess` with every rollback still pending for its project applied (BI-101).
+   * A write to a closed project's stored copy builds from a load that another
+   * such write may have overtaken, so each one re-applies them all.
+   */
+  function withPendingRollbacks(sess: Session): Session {
+    return (pendingRollbacksRef.current.get(sess.id) ?? []).reduce(
+      (s, r) => undoApprove(s, r.taskId, r.imageId, r.previous),
+      sess,
+    );
+  }
+
+  /**
    * Promotes an approved image into `approved/` and records the approve entry
    * in `selection.json`.
    *
@@ -956,7 +996,8 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
    * `submitFeedback`'s feedback text survives a declined approve and only the
    * decision field moves. (`handleImagegenUnapprove` deliberately uses the
    * *pre*-commit `session` instead, for the same reason in reverse: each
-   * handler needs the state that makes its own guard correct.) The caller
+   * handler needs the state that makes its own guard correct.) If the project
+   * was closed meanwhile, the rollback goes to its stored copy (BI-101). The caller
    * passes the pre-commit `session` it read from `sessionRef` (BI-094), so a
    * callback captured renders ago still finds the image it just decided.
    *
@@ -979,18 +1020,42 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
     const keeper = roundImageFilenameFromUrl(hit.image.url);
     if (round === null || !keeper) return;
 
-    /**
-     * `false` when the project was closed in the meantime: the rollback cannot
-     * reach it, so the approve stands there and the caller has to say so (BI-100).
-     */
-    const rollbackDecision = (): boolean => {
+    /** Rolls back in the open project; `false` when it is not this one. */
+    const rollbackOpen = (): boolean => {
       const current = sessionRef.current;
       if (current?.id !== session.id) return false;
-      // Only undo this approve: a decision the user changed while the disk
-      // calls were in flight is theirs to keep.
-      if (findGeneratedImage(current, taskId, imageId)?.image.decision === 'approved') {
-        commit(setImageDecisionOn(current, taskId, imageId, previous ?? 'undecided'));
+      const next = undoApprove(current, taskId, imageId, previous);
+      if (next !== current) commit(next);
+      return true;
+    };
+    /**
+     * Undoes the approve wherever the project is now. A closed project is
+     * rolled back in its stored copy (BI-101), and the rollback is also kept
+     * for `switchSession`, in case a reopen already read the copy before this
+     * save. `false` when the stored copy could not be read or written: the
+     * approve stands there, and the caller has to say so (BI-100).
+     */
+    const rollbackDecision = async (): Promise<boolean> => {
+      if (rollbackOpen()) return true;
+      const stored = await persistence.loadSession(session.id);
+      if (rollbackOpen()) return true; // reopened while the load was in flight
+      if (stored.status !== 'ok') return false;
+      if (undoApprove(stored.session, taskId, imageId, previous) === stored.session) return true;
+      // Recorded before the save's await, so a reopen landing in it applies it.
+      const pending = pendingRollbacksRef.current;
+      const entry = { taskId, imageId, previous };
+      pending.set(session.id, [...(pending.get(session.id) ?? []), entry]);
+      const saved = await persistence.saveSession(withPendingRollbacks(stored.session));
+      if (!saved.ok) {
+        const mine = pending.get(session.id) ?? [];
+        // Gone: a reopen took it and applied the undo to the open project.
+        if (!mine.includes(entry)) return true;
+        const left = mine.filter((r) => r !== entry);
+        if (left.length) pending.set(session.id, left);
+        else pending.delete(session.id);
+        return false;
       }
+      setSessions(await persistence.listSessions());
       return true;
     };
     const stillApproved = `${keeper} is still marked approved in the project`;
@@ -1022,7 +1087,7 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
           .map((a) => roundNumberFromImageUrl(a.url))
           .find((r): r is number => r !== null) ?? null;
       if (!confirmApprovedOverwrite(session.name, keeper, priorRound)) {
-        if (!rollbackDecision()) {
+        if (!(await rollbackDecision())) {
           report(`Replacing approved/${keeper} was cancelled; ${stillApproved}, but approved/ was not changed.`);
         }
         return;
@@ -1035,7 +1100,7 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
     if (!promote.ok) {
       // Roll back before surfacing: commit() clears the error banner.
       report(
-        rollbackDecision()
+        (await rollbackDecision())
           ? promote.error
           : `${promote.error} ${stillApproved}, but approved/ lacks it.`,
       );
