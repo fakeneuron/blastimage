@@ -32,8 +32,8 @@ export type ImageBlobResolver = (url: string) => Promise<Blob>;
  * (an expired or 404 remote URL must not export its error page as an image,
  * BI-095). A remote response that is OK but not media (an HTML "link expired"
  * page served with a 200, BI-110) rejects too: the blob type must be `image/*`
- * or `video/*` (`data:` and `imagegen:` URLs are not checked). Callers already treat a rejection as "this image is
- * unavailable" and count it.
+ * or `video/*` (`data:`, same-origin `blob:` and `imagegen:` URLs are not checked, BI-113). Callers already treat a
+ * rejection as "this image is unavailable" and count it.
  */
 export async function resolveImageBlob(url: string, root: string | null): Promise<Blob> {
   if (isImagegenUrl(url)) {
@@ -46,8 +46,9 @@ export async function resolveImageBlob(url: string, root: string | null): Promis
   // The URL stays out of the message: a signed remote URL carries its token in the query.
   if (!res.ok) throw new Error(`Could not fetch remote image (HTTP ${res.status}).`);
   const blob = await res.blob();
-  // Inline `data:` URLs carry their own type and never answer with a server error page.
-  if (!url.startsWith('data:') && !/^(image|video)\//.test(blob.type)) {
+  // Inline `data:` and same-origin `blob:` URLs never answer with a server error page, and a
+  // `blob:` built with `new Blob([bytes])` carries no type (BI-113).
+  if (!url.startsWith('data:') && !url.startsWith('blob:') && !/^(image|video)\//.test(blob.type)) {
     throw new Error(`Remote URL did not return an image or video (${blob.type || 'untyped'}).`);
   }
   return blob;

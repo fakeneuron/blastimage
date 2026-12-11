@@ -78,6 +78,13 @@ describe('resolveImageBlob', () => {
     expect(await resolveImageBlob('data:;base64,eA==', null)).toBe(untyped);
   });
 
+  it('does not type-check a typeless same-origin blob: URL', async () => {
+    const typeless = new Blob(['x']);
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, blob: async () => typeless })));
+
+    expect(await resolveImageBlob('blob:http://127.0.0.1:3003/1a2b', null)).toBe(typeless);
+  });
+
   it('accepts a remote video response', async () => {
     const clip = new Blob(['mp4'], { type: 'video/mp4' });
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, blob: async () => clip })));

@@ -12,7 +12,7 @@ See [.flaitron/core/SPEC.md](core/SPEC.md) for the canonical workflow contract.
 
 ## Medium
 
-- [ ] **BI-113** [light] | typeless-blob-url-export — `resolveImageBlob` rejects typeless same-origin `blob:` URLs as untyped, so export drops them; exempt `blob:` like `data:`, or check media type only for http(s).
+(none)
 
 ## Low
 
@@ -24,6 +24,7 @@ See [.flaitron/core/SPEC.md](core/SPEC.md) for the canonical workflow contract.
 
 ## Completed
 
+- [x] **BI-113** [light] | typeless-blob-url-export — Completed 2026-12-11.
 - [x] **BI-102** [moderate] | closed-project-stored-write-race — Completed 2026-12-11.
 - [x] **BI-110** [light] | remote-blob-soft-404 — Completed 2026-12-11.
 - [x] **BI-096** [light] | imagegen-fs-hygiene — Completed 2026-12-11.
