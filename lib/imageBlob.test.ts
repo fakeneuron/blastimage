@@ -48,6 +48,43 @@ describe('resolveImageBlob', () => {
     );
   });
 
+  it('rejects a remote 200 response whose body is not an image or video', async () => {
+    const expiredPage = new Blob(['<html>link expired</html>'], { type: 'text/html' });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: true, status: 200, blob: async () => expiredPage })),
+    );
+
+    await expect(resolveImageBlob('https://example.test/expired', null)).rejects.toThrow(
+      'Remote URL did not return an image or video (text/html).',
+    );
+  });
+
+  it('rejects a remote response with an empty content type', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: true, status: 200, blob: async () => new Blob(['x']) })),
+    );
+
+    await expect(resolveImageBlob('https://example.test/untyped', null)).rejects.toThrow(
+      'Remote URL did not return an image or video (untyped).',
+    );
+  });
+
+  it('does not type-check an inline data: URL', async () => {
+    const untyped = new Blob(['x'], { type: 'text/plain' });
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, blob: async () => untyped })));
+
+    expect(await resolveImageBlob('data:;base64,eA==', null)).toBe(untyped);
+  });
+
+  it('accepts a remote video response', async () => {
+    const clip = new Blob(['mp4'], { type: 'video/mp4' });
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, blob: async () => clip })));
+
+    expect(await resolveImageBlob('https://example.test/clip', null)).toBe(clip);
+  });
+
   it('reads imagegen: URLs through the file route under the linked root', async () => {
     const onDisk = new Blob(['bytes'], { type: 'image/png' });
     const { requested } = stubImagegenServer({ 'rounds/r3/hero-01.png': onDisk });
