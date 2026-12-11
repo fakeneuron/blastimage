@@ -16,7 +16,6 @@ See [.flaitron/core/SPEC.md](core/SPEC.md) for the canonical workflow contract.
 
 ## Low
 
-- [ ] **BI-096** [light]🔧 | imagegen-fs-hygiene — in `lib/imagegenServerFs.ts`: `approvedConflict` tells a confinement refusal from "nothing to replace" by the `'Path escapes'` message prefix and treats every other read failure as no conflict, so BI-032's confirm can be skipped — classify by an `ENOENT` check instead; derive both `mkdir` paths from the resolved target (`dirname(target.value)`) rather than `join(root, …)`; export one round-folder regex from `lib/imagegenUrl.ts` for both `imagegenServerFs.ts` and `terminalRound.ts`. Surfaced by audit 2026-12-10 (Findings #4–#6, Low).
 - [ ] **BI-102** [moderate] | closed-project-stored-write-race — closed-project stored writes (`generate`'s switched-away save, BI-101's rollback) and a reopen's load can overwrite each other; serialize per project id or compare-and-set.
 - [ ] **BI-110** [light] | remote-blob-soft-404 — `resolveImageBlob` still exports a remote URL that answers 200 with an HTML "link expired" page; reject non-`image/*`/`video/*` blob types after checking what Grok's CDN returns.
 
@@ -26,6 +25,7 @@ See [.flaitron/core/SPEC.md](core/SPEC.md) for the canonical workflow contract.
 
 ## Completed
 
+- [x] **BI-096** [light] | imagegen-fs-hygiene — Completed 2026-12-11.
 - [x] **BI-104** [light] | realpath-pin-mismatch — Completed 2026-12-11.
 - [x] **BI-112** [moderate] | unbound-pin-stale-root — Completed 2026-12-11.
 - [x] **BI-108** [moderate] | load-banner-never-clears — Completed 2026-12-11.

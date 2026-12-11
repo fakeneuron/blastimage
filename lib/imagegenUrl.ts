@@ -25,6 +25,13 @@ export function imagegenPathFromUrl(url: string): string {
   return url.slice(IMAGEGEN_URL_PREFIX.length);
 }
 
+/**
+ * A round folder's name, `r<N>`, capturing the number. The one definition
+ * shared by the server fs listing and the terminal round planner (BI-096).
+ * No `g` flag: `exec` must stay stateless across callers.
+ */
+export const ROUND_DIR_RE = /^r(\d+)$/;
+
 /** Builds the stored URL for one image file inside `rounds/r<N>/`. */
 export function roundImageUrl(round: number, filename: string): string {
   return toImagegenUrl(`rounds/r${round}/${filename}`);

@@ -40,8 +40,9 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { isAbsolute, join, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 
+import { ROUND_DIR_RE } from './imagegenUrl';
 import { summarizeRoundBatch, type RoundSummary } from './roundBatch';
 import {
   mergeRoundSelection,
@@ -55,8 +56,6 @@ import type { Result } from './storage';
 
 /** Directory names under an `imagegen/` root that mark it as the real thing. */
 const IMAGEGEN_MARKERS = ['rounds', 'approved', 'tasks.json'] as const;
-
-const ROUND_DIR_RE = /^r(\d+)$/;
 
 /**
  * Resolves a linked-root candidate to its canonical absolute path, rejecting
@@ -273,7 +272,7 @@ export async function writeRoundSelection(
     const merged = mergeRoundSelection(existing.value, incoming, selectedAt);
     const temp = `${target.value}.${process.pid}.${randomUUID()}.tmp`;
     try {
-      await mkdir(join(root, 'rounds', `r${round}`), { recursive: true });
+      await mkdir(dirname(target.value), { recursive: true });
       await writeFile(temp, serializeRoundSelection(merged), 'utf8');
       await rename(temp, target.value);
       return { ok: true, value: undefined };
@@ -295,15 +294,20 @@ export async function approvedConflict(
   round: number,
   filename: string,
 ): Promise<Result<boolean>> {
-  const resident = await readImagegenBytes(root, `approved/${filename}`);
-  if (!resident.ok) {
-    // Distinguish a confinement rejection from "nothing there to replace".
-    if (resident.error.startsWith('Path escapes')) return resident;
-    return { ok: true, value: false };
+  const residentPath = await resolveUnderRoot(root, `approved/${filename}`);
+  if (!residentPath.ok) return residentPath;
+  let resident: Buffer;
+  try {
+    resident = await readFile(residentPath.value);
+  } catch (err) {
+    // Only a missing file means "nothing there to replace"; any other failure
+    // (EISDIR, EACCES, …) must not read as no conflict, or the confirm is skipped.
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { ok: true, value: false };
+    return { ok: false, error: `Could not read approved/${filename}.` };
   }
   const source = await readImagegenBytes(root, `rounds/r${round}/${filename}`);
   if (!source.ok) return source;
-  return { ok: true, value: !resident.value.equals(source.value) };
+  return { ok: true, value: !resident.equals(source.value) };
 }
 
 /**
@@ -324,7 +328,7 @@ export async function promoteApproved(
   if (!dest.ok) return dest;
   const temp = `${dest.value}.${process.pid}.${randomUUID()}.tmp`;
   try {
-    await mkdir(join(root, 'approved'), { recursive: true });
+    await mkdir(dirname(dest.value), { recursive: true });
     await copyFile(source.value, temp);
     await rename(temp, dest.value);
     return { ok: true, value: undefined };

@@ -6,7 +6,7 @@
  * and reuses {@link RoundBatch} / {@link RoundSelection} shapes from BI-024.1/2.
  */
 
-import { mediaKindFromPath } from './imagegenUrl';
+import { mediaKindFromPath, ROUND_DIR_RE } from './imagegenUrl';
 import type { RoundBatch, RoundBatchTask, RoundClipProvenance } from './roundBatch';
 import { ROUND_BATCH_SCHEMA_VERSION } from './roundBatch';
 import type { RoundSelection, RoundSelectionTask } from './roundSelection';
@@ -93,7 +93,7 @@ export function roundImageFilename(slug: string, index: number, ext: string): st
 export function parseRoundDirNames(dirNames: ReadonlyArray<string>): number[] {
   const nums: number[] = [];
   for (const name of dirNames) {
-    const m = /^r(\d+)$/.exec(name.trim());
+    const m = ROUND_DIR_RE.exec(name.trim());
     if (m) nums.push(Number(m[1]));
   }
   return nums.sort((a, b) => a - b);

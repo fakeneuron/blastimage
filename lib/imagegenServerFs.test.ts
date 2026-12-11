@@ -338,6 +338,12 @@ describe('approved/ promotion', () => {
     expect(await readdir(workspace)).not.toContain('planted.png');
   });
 
+  it('does not read an unreadable resident as no conflict (BI-096)', async () => {
+    await mkdir(join(root, 'approved', 'hero-01.png'), { recursive: true }); // a folder: EISDIR, not ENOENT
+
+    expect(await approvedConflict(root, 1, 'hero-01.png')).toMatchObject({ ok: false });
+  });
+
   it('removes a promoted keeper, and stays silent when there is nothing to remove (BI-030.2)', async () => {
     await promoteApproved(root, 1, 'hero-01.png');
 
