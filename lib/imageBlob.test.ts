@@ -36,6 +36,18 @@ describe('resolveImageBlob', () => {
     expect(fetchMock).toHaveBeenCalledWith('https://example.test/0');
   });
 
+  it('rejects a non-imagegen URL whose response is not OK', async () => {
+    const errorPage = new Blob(['<html>404</html>'], { type: 'text/html' });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: false, status: 404, blob: async () => errorPage })),
+    );
+
+    await expect(resolveImageBlob('https://example.test/expired', null)).rejects.toThrow(
+      'Could not fetch remote image (HTTP 404).',
+    );
+  });
+
   it('reads imagegen: URLs through the file route under the linked root', async () => {
     const onDisk = new Blob(['bytes'], { type: 'image/png' });
     const { requested } = stubImagegenServer({ 'rounds/r3/hero-01.png': onDisk });

@@ -27,8 +27,10 @@ export type ImageBlobResolver = (url: string) => Promise<Blob>;
 /**
  * Resolves any stored image URL to its bytes: `imagegen:` paths read through
  * the linked folder `root`, everything else fetches as before. Throws when an
- * `imagegen:` URL is seen with no linked root — callers already treat a
- * rejection as "this image is unavailable" and count it.
+ * `imagegen:` URL is seen with no linked root, and on any non-OK response
+ * (an expired or 404 remote URL must not export its error page as an image,
+ * BI-095) — callers already treat a rejection as "this image is unavailable"
+ * and count it.
  */
 export async function resolveImageBlob(url: string, root: string | null): Promise<Blob> {
   if (isImagegenUrl(url)) {
@@ -38,5 +40,7 @@ export async function resolveImageBlob(url: string, root: string | null): Promis
     return res.blob();
   }
   const res = await fetch(url);
+  // The URL stays out of the message: a signed remote URL carries its token in the query.
+  if (!res.ok) throw new Error(`Could not fetch remote image (HTTP ${res.status}).`);
   return res.blob();
 }
