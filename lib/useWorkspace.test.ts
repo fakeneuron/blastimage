@@ -1663,6 +1663,177 @@ describe('disk writes stay in the project that started them (BI-093)', () => {
 });
 
 /**
+ * `/link` answers with the folder's `realpath`, and the live root is that answer.
+ * A binding stored in another spelling never matched it, so `pinImagegenRoot`
+ * refused every write. The link sync rebinds it to the canonical path, unless
+ * another project already holds that path (BI-104).
+ */
+describe('a binding in a non-canonical spelling is rebound on open (BI-104)', () => {
+  const ALIAS = '/Code/link/imagegen';
+  const REAL = '/Code/real/imagegen';
+
+  /**
+   * Makes `api` resolve ALIAS to REAL, as `/link`'s `realpath` does; the
+   * returned switch turns that off and on (a symlink appearing later).
+   */
+  function canonicalize(api: ImagegenApi): (on: boolean) => void {
+    const inner = api.setLinkedRoot;
+    let on = true;
+    api.setLinkedRoot = (path) => inner(on && path === ALIAS ? REAL : path);
+    return (next) => {
+      on = next;
+    };
+  }
+
+  /** Stores `projects` with an index carrying their bindings, the first one active. */
+  function seedProjects(projects: Array<{ id: string; name: string; root: string }>): void {
+    for (const p of projects) {
+      localStorage.setItem(`blastimage:session:${p.id}`, storedSessionJson(p.id, p.name, p.root));
+    }
+    localStorage.setItem(
+      'blastimage:index',
+      JSON.stringify(
+        projects.map((p) => ({
+          id: p.id,
+          name: p.name,
+          updatedAt: '2026-08-08T00:00:00.000Z',
+          imagegenRoot: p.root,
+        })),
+      ),
+    );
+    localStorage.setItem('blastimage:active', projects[0]!.id);
+  }
+
+  it('rebinds the project open at first load and persists the canonical root', async () => {
+    seedProjects([{ id: 'alias-1', name: 'Acme Site', root: ALIAS }]);
+    const { api, live } = bindingImagegen();
+    canonicalize(api);
+
+    const { result } = renderHook(() => useWorkspace(api));
+    await waitFor(() => expect(result.current.session?.imagegenRoot).toBe(REAL));
+
+    expect(live()).toBe(REAL);
+    const stored = loadSession('alias-1');
+    expect(stored.status === 'ok' && stored.session.imagegenRoot).toBe(REAL);
+    expect(result.current.error).toBe(null);
+  });
+
+  it('rebinds a project opened by a switch', async () => {
+    seedProjects([
+      { id: 'other-1', name: 'Other', root: '/Code/other/imagegen' },
+      { id: 'alias-1', name: 'Acme Site', root: ALIAS },
+    ]);
+    const { api, live } = bindingImagegen();
+    canonicalize(api);
+    const { result } = renderHook(() => useWorkspace(api));
+    await waitFor(() => expect(live()).toBe('/Code/other/imagegen'));
+
+    await act(async () => result.current.switchSession('alias-1'));
+
+    await waitFor(() => expect(result.current.session?.imagegenRoot).toBe(REAL));
+    expect(result.current.session!.id).toBe('alias-1');
+    expect(live()).toBe(REAL);
+  });
+
+  it('lets an approve write to the canonical root after the rebind', async () => {
+    seedProjects([{ id: 'alias-1', name: 'Acme Site', root: ALIAS }]);
+    const fake = pinningImagegen({ 1: roundBatch(1, ['hero-001.jpg']) });
+    canonicalize(fake.api);
+    const { result } = renderHook(() => useWorkspace(fake.api));
+    await waitFor(() => expect(result.current.session?.imagegenRoot).toBe(REAL));
+    const { taskId, imageIds } = await loadHero(result, 1);
+
+    await act(async () => result.current.setImageDecision(taskId, imageIds[0]!, 'approved'));
+
+    await waitFor(() => expect(fake.writes).toHaveLength(3));
+    expect(fake.writes.map((w) => w.root)).toEqual([REAL, REAL, REAL]);
+    expect(result.current.error).toBe(null);
+  });
+
+  it('does not take over a canonical root another project is bound to', async () => {
+    seedProjects([
+      { id: 'alias-1', name: 'Acme Site', root: ALIAS },
+      { id: 'owner-1', name: 'Real Repo', root: REAL },
+    ]);
+    const { api, live } = bindingImagegen();
+    canonicalize(api);
+
+    const { result } = renderHook(() => useWorkspace(api));
+    await waitFor(() => expect(result.current.error).toBeTruthy());
+
+    expect(result.current.error).toContain('Real Repo');
+    expect(result.current.error).toContain(REAL);
+    expect(live()).toBe(null);
+    expect(result.current.session!.imagegenRoot).toBe(ALIAS);
+    const stored = loadSession('alias-1');
+    expect(stored.status === 'ok' && stored.session.imagegenRoot).toBe(ALIAS);
+  });
+
+  it('keeps the rebind when the picker restores the link after an owned pick', async () => {
+    const BETA = '/Code/beta/imagegen';
+    seedProjects([
+      { id: 'alias-1', name: 'Acme Site', root: ALIAS },
+      { id: 'beta-1', name: 'Beta Repo', root: BETA },
+    ]);
+    const { api, live } = bindingImagegen();
+    const aliasing = canonicalize(api);
+    aliasing(false);
+    const { result } = renderHook(() => useWorkspace(api));
+    await waitFor(() => expect(live()).toBe(ALIAS));
+    aliasing(true);
+
+    const outcome = await link(result, BETA);
+
+    expect(outcome).toMatchObject({ status: 'owned', ownerId: 'beta-1' });
+    expect(live()).toBe(REAL);
+    expect(result.current.session!.imagegenRoot).toBe(REAL);
+  });
+
+  it('leaves a newer link alone when the owner check resumes after it started', async () => {
+    const NEW = '/Code/new/imagegen';
+    seedProjects([
+      { id: 'alias-1', name: 'Acme Site', root: ALIAS },
+      { id: 'owner-1', name: 'Real Repo', root: REAL },
+    ]);
+    const fake = pinningImagegen({});
+    canonicalize(fake.api);
+    // Hold the sync's index read, the one made once ALIAS has gone live as REAL.
+    const list = persistence.listSessions.bind(persistence);
+    let releaseList!: () => void;
+    let held = false;
+    vi.spyOn(persistence, 'listSessions').mockImplementation(async () => {
+      if (!held && fake.live() === REAL) {
+        held = true;
+        await new Promise<void>((r) => (releaseList = r));
+      }
+      return list();
+    });
+    try {
+      const { result } = renderHook(() => useWorkspace(fake.api));
+      await waitFor(() => expect(held).toBe(true));
+      const releaseLink = fake.holdLink();
+      let picking!: Promise<LinkOutcome>;
+      act(() => {
+        picking = result.current.linkImagegenFolder(NEW);
+      });
+
+      await act(async () => releaseList());
+
+      // The stale owner check neither unlinked nor blamed the folder being replaced.
+      expect(result.current.error).toBe(null);
+      expect(fake.live()).toBe(REAL);
+      await act(async () => {
+        releaseLink();
+        expect(await picking).toEqual({ status: 'linked' });
+      });
+      expect(result.current.session!.imagegenRoot).toBe(NEW);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+});
+
+/**
  * The other half of BI-093's banner rule: a failure that lands after its
  * project was closed is not dropped. The write may have stopped halfway, so it
  * is kept for that project and shown when it is reopened (BI-100).

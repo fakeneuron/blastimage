@@ -24,7 +24,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 
-import type { ImagegenApi } from './ImagegenContext';
+import type { ImagegenApi, LinkResult } from './ImagegenContext';
 import { clearStoredRoot, loadStoredRoot } from './imagegenClient';
 import type { DirectoryListing } from './imagegenServerFs';
 import { resolveImageBlob } from './imageBlob';
@@ -461,6 +461,10 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
   // each still loading: a switch clears the banner once its load lands (BI-105),
   // so a failure landing in that window is kept for its project too.
   const closingRef = useRef(new Map<ID, number>());
+  // Counts this hook's `setLinkedRoot` calls, so a link sync resuming after an
+  // await can tell that a newer link has started and the link is no longer its
+  // to change (BI-104; the provider's own count stays private to it).
+  const linkCallsRef = useRef(0);
   // Approve rollbacks saved into a closed project's stored copy, by project id,
   // until it is reopened (BI-101). A reopen that read storage before the save
   // would otherwise open the stale, still-approved copy and save it back.
@@ -520,6 +524,9 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
       const existing = await persistence.loadActiveSession();
       if (cancelled) return;
       if (existing.status === 'ok') {
+        // Set before the render, as a switch does: the link sync below reads
+        // it to see that this project is still the open one (BI-104).
+        sessionRef.current = existing.session;
         setSession(existing.session);
         setSessions(await persistence.listSessions());
         if (cancelled) return;
@@ -594,29 +601,74 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
    * still stored, so an operator who linked a folder before this change does not
    * have to link it again; the key is cleared whether the folder is adopted or
    * rejected, since a second adoption would hand the same folder to a second
-   * project — only a superseded link leaves it for the next load. Returns the session
-   * to persist when that happens, and `null` otherwise.
+   * project — only a superseded link leaves it for the next load.
+   *
+   * A binding stored in another spelling than the canonical path `/link`
+   * answers with (a symlinked parent, a repo moved with a link left behind) is
+   * rebound to that canonical path (BI-104): the live root is always the
+   * canonical one, and `pinImagegenRoot` compares exactly, so the old spelling
+   * refused every write. A canonical path another project is already bound to
+   * is not taken over. The link is dropped and the banner says so, as
+   * `linkImagegenFolder` refuses an owned folder (BI-047).
+   *
+   * Returns the session to persist after an adoption or a rebind, and `null` otherwise.
    */
+  /** Every live-link change this hook makes goes through here (see `linkCallsRef`). */
+  function pointLink(path: string | null): Promise<LinkResult> {
+    linkCallsRef.current += 1;
+    return imagegen.setLinkedRoot(path);
+  }
+
   async function syncImagegenLink(project: Session): Promise<Session | null> {
     const bound = project.imagegenRoot ?? null;
     if (bound) {
-      const linked = await imagegen.setLinkedRoot(bound);
-      // Overtaken by a later project change: that project owns the link now,
-      // and this one's folder was never found wanting (BI-061).
-      if (!linked.ok && !('superseded' in linked)) {
-        setError(
-          `Project “${project.name}” is linked to ${bound}, which is no longer readable — ` +
-            're-link it with 🔗 in the sidebar.',
-        );
+      const linked = await pointLink(bound);
+      if (!linked.ok) {
+        // Overtaken by a later project change: that project owns the link now,
+        // and this one's folder was never found wanting (BI-061).
+        if (!('superseded' in linked)) {
+          setError(
+            `Project “${project.name}” is linked to ${bound}, which is no longer readable — ` +
+              're-link it with 🔗 in the sidebar.',
+          );
+        }
+        return null;
       }
-      return null;
+      const canonical = linked.value;
+      if (!canonical || canonical === bound) return null;
+      // Not superseded, so this call is still the latest link.
+      const call = linkCallsRef.current;
+      // Read the index fresh: the mount bootstrap calls this from its first
+      // render, whose `sessions` is still empty.
+      const owner = (await persistence.listSessions()).find(
+        (meta) => meta.id !== project.id && meta.imagegenRoot === canonical,
+      );
+      // A switch, a new link or a new binding for this project started while
+      // the index was read: the link is theirs now.
+      const current = sessionRef.current;
+      if (
+        linkCallsRef.current !== call ||
+        current?.id !== project.id ||
+        current.imagegenRoot !== bound
+      ) {
+        return null;
+      }
+      if (owner) {
+        await pointLink(null);
+        setError(
+          `Project “${project.name}”'s folder ${bound} is ${canonical}, which project ` +
+            `“${owner.name}” is linked to — re-link it with 🔗 in the sidebar.`,
+        );
+        return null;
+      }
+      return bindImagegenRoot(current, canonical);
     }
     const legacy = loadStoredRoot();
     if (!legacy) {
-      await imagegen.setLinkedRoot(null);
+      await pointLink(null);
       return null;
     }
-    const linked = await imagegen.setLinkedRoot(legacy);
+    const linked = await pointLink(legacy);
     // Overtaken, nobody adopted it: keep the key for the next load (BI-061).
     if ('superseded' in linked) return null;
     clearStoredRoot();
@@ -639,7 +691,7 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
       setSessions(await persistence.listSessions());
     })();
     // A project nobody has linked a folder for yet shows no folder (BI-047).
-    void imagegen.setLinkedRoot(null);
+    void pointLink(null);
   }
 
   function switchSession(id: ID): void {
@@ -763,7 +815,7 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
       await persistence.setActiveSessionId(fresh.id);
       setSessions(await persistence.listSessions());
     })();
-    void imagegen.setLinkedRoot(null);
+    void pointLink(null);
   }
 
   function renameTask(taskId: ID, name: string): boolean {
@@ -788,7 +840,9 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
    * `null`, so the operation writes nothing rather than into another repo. An
    * unbound project gets `null` too, whatever is live (BI-112): no folder is its
    * own, and `imagegen.root` is the render-captured value, which a closure from
-   * before a switch still reads as the previous project's folder.
+   * before a switch still reads as the previous project's folder. The comparison
+   * is exact, so the binding is kept in `/link`'s canonical spelling
+   * (`syncImagegenLink`, BI-104).
    */
   function pinImagegenRoot(project: Session): string | null {
     const live = imagegen.root;
@@ -1442,7 +1496,7 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
   async function linkImagegenFolder(path: string): Promise<LinkOutcome> {
     const project = sessionRef.current;
     if (!project) return { status: 'error', message: 'No project is open.' };
-    const linked = await imagegen.setLinkedRoot(path);
+    const linked = await pointLink(path);
     // The project changed while `/link` was in flight: binding now would commit
     // the old project back over the one on screen (BI-061). Drop it.
     if ('superseded' in linked || sessionRef.current?.id !== project.id) {
@@ -1458,7 +1512,9 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
     if (owner) {
       // Nothing bound, nothing ingested — put the live link back where this
       // project left it and let the operator switch to the owner instead.
-      await syncImagegenLink(project);
+      // The sync can rebind an aliased binding to its canonical root (BI-104).
+      const rebound = await syncImagegenLink(project);
+      if (rebound) commit(rebound, { keepBanner: true });
       return { status: 'owned', ownerId: owner.id, ownerName: owner.name, root };
     }
     let next = bindImagegenRoot(project, root);
