@@ -1760,6 +1760,148 @@ describe('a switched-away write failure waits for its project (BI-100)', () => {
     await waitFor(() => expect(result.current.error).toMatch(/writeSelection failed/));
   });
 
+  it('shows a reopened project’s kept failure without the previous project’s banner (BI-105)', async () => {
+    const fake = pinningImagegen({ 1: roundBatch(1, ['hero-001.jpg']) });
+    const { result, betaId, alphaId, taskId, imageIds } = await twoProjects(fake);
+    const release = fake.hold('writeSelection');
+    fake.fail('writeSelection');
+
+    let request!: Promise<void>;
+    await act(async () => {
+      request = result.current.requestNextRound(taskId, imageIds[0]!, 'tighter');
+    });
+    await switchTo(result, fake.live, betaId, BETA);
+    await act(async () => {
+      release();
+      await request;
+    });
+    // Beta shows a banner of its own that no commit clears.
+    await act(async () => result.current.importTasks('not json'));
+    const betaBanner = result.current.error;
+    expect(betaBanner).not.toBe(null);
+
+    await switchTo(result, fake.live, alphaId, ALPHA);
+
+    await waitFor(() => expect(result.current.error).toMatch(/writeSelection failed/));
+    expect(result.current.error).not.toContain(betaBanner);
+  });
+
+  it('keeps a failure that lands while the switch away is still loading (BI-105)', async () => {
+    const fake = pinningImagegen({ 1: roundBatch(1, ['hero-001.jpg']) });
+    const { result, betaId, alphaId, taskId, imageIds } = await twoProjects(fake);
+    const release = fake.hold('writeSelection');
+    fake.fail('writeSelection');
+    let request!: Promise<void>;
+    await act(async () => {
+      request = result.current.requestNextRound(taskId, imageIds[0]!, 'tighter');
+    });
+
+    // Alpha's write fails while Beta's load is still pending.
+    const load = persistence.loadSession.bind(persistence);
+    let releaseLoad!: () => void;
+    const loadHeld = new Promise<void>((resolve) => (releaseLoad = resolve));
+    vi.spyOn(persistence, 'loadSession').mockImplementationOnce(async (id) => {
+      await loadHeld;
+      return load(id);
+    });
+    await act(async () => result.current.switchSession(betaId));
+    await act(async () => {
+      release();
+      await request;
+    });
+    await act(async () => releaseLoad());
+    await waitFor(() => expect(result.current.session!.id).toBe(betaId));
+    await waitFor(() => expect(fake.live()).toBe(BETA));
+    expect(result.current.error).toBe(null);
+
+    await switchTo(result, fake.live, alphaId, ALPHA);
+
+    await waitFor(() => expect(result.current.error).toMatch(/writeSelection failed/));
+  });
+
+  it('shows a failure kept during a switch whose load fails, since its project stays open (BI-105)', async () => {
+    const fake = pinningImagegen({ 1: roundBatch(1, ['hero-001.jpg']) });
+    const { result, alphaId, taskId, imageIds } = await twoProjects(fake);
+    const release = fake.hold('writeSelection');
+    fake.fail('writeSelection');
+    let request!: Promise<void>;
+    await act(async () => {
+      request = result.current.requestNextRound(taskId, imageIds[0]!, 'tighter');
+    });
+
+    let releaseLoad!: () => void;
+    const loadHeld = new Promise<void>((resolve) => (releaseLoad = resolve));
+    vi.spyOn(persistence, 'loadSession').mockImplementationOnce(async () => {
+      await loadHeld;
+      return { status: 'absent' };
+    });
+    await act(async () => result.current.switchSession('never-stored'));
+    await act(async () => {
+      release();
+      await request;
+    });
+    await act(async () => releaseLoad());
+
+    await waitFor(() => expect(result.current.error).toMatch(/writeSelection failed/));
+    expect(result.current.session!.id).toBe(alphaId);
+  });
+
+  it('keeps the window open until every overlapping switch has landed (BI-105)', async () => {
+    const fake = pinningImagegen({ 1: roundBatch(1, ['hero-001.jpg']) });
+    const { result, betaId, alphaId, taskId, imageIds } = await twoProjects(fake);
+    const release = fake.hold('writeSelection');
+    fake.fail('writeSelection');
+    let request!: Promise<void>;
+    await act(async () => {
+      request = result.current.requestNextRound(taskId, imageIds[0]!, 'tighter');
+    });
+
+    // A switch to Beta is still loading when a later, failing switch lands.
+    const load = persistence.loadSession.bind(persistence);
+    let releaseLoad!: () => void;
+    const loadHeld = new Promise<void>((resolve) => (releaseLoad = resolve));
+    vi.spyOn(persistence, 'loadSession').mockImplementation(async (id) => {
+      if (id === betaId) await loadHeld;
+      return load(id);
+    });
+    await act(async () => result.current.switchSession(betaId));
+    await act(async () => result.current.switchSession('never-stored'));
+    await act(async () => {
+      release();
+      await request;
+    });
+    await act(async () => releaseLoad());
+    await waitFor(() => expect(result.current.session!.id).toBe(betaId));
+    await waitFor(() => expect(fake.live()).toBe(BETA));
+
+    await switchTo(result, fake.live, alphaId, ALPHA);
+
+    await waitFor(() => expect(result.current.error).toMatch(/writeSelection failed/));
+  });
+
+  it('ends the window when a switch rejects, so the open project’s failures show (BI-105)', async () => {
+    const fake = pinningImagegen({ 1: roundBatch(1, ['hero-001.jpg']) });
+    const { result, betaId, alphaId, taskId, imageIds } = await twoProjects(fake);
+    vi.spyOn(persistence, 'setActiveSessionId').mockRejectedValueOnce(new Error('storage down'));
+    const swallow = (e: unknown) => {
+      if (e instanceof Error && e.message === 'storage down') return;
+      throw e;
+    };
+    process.on('unhandledRejection', swallow);
+    try {
+      await act(async () => result.current.switchSession(betaId));
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    } finally {
+      process.off('unhandledRejection', swallow);
+    }
+    expect(result.current.session!.id).toBe(alphaId);
+
+    fake.fail('writeSelection');
+    await act(async () => result.current.requestNextRound(taskId, imageIds[0]!, 'tighter'));
+
+    expect(result.current.error).toMatch(/writeSelection failed/);
+  });
+
   it('keeps a failure that lands while its project is being reopened', async () => {
     const fake = pinningImagegen({ 1: roundBatch(1, ['hero-001.jpg']) });
     const { result, betaId, alphaId, taskId, imageIds } = await twoProjects(fake);

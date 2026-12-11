@@ -444,6 +444,10 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
   // shown: the link sync can clear or replace the banner, so a failure landing
   // in that window is kept too, not shown and lost (BI-100).
   const reopeningRef = useRef<ID | null>(null);
+  // Projects `switchSession` is closing, by the number of switches away from
+  // each still loading: a switch clears the banner once its load lands (BI-105),
+  // so a failure landing in that window is kept for its project too.
+  const closingRef = useRef(new Map<ID, number>());
   // Approve rollbacks saved into a closed project's stored copy, by project id,
   // until it is reopened (BI-101). A reopen that read storage before the save
   // would otherwise open the stale, still-approved copy and save it back.
@@ -623,38 +627,70 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
   }
 
   function switchSession(id: ID): void {
-    void (async () => {
-      const loaded = await persistence.loadSession(id);
-      if (loaded.status !== 'ok') {
-        // The index entry outlives a session the load guards reject, so this is
-        // reachable from the switcher. Explain it instead of letting the
-        // <select> snap silently back to the current project (BI-030.4).
-        const unreadable = unreadableSessionReason(loaded);
-        if (unreadable) setError(`${unreadable} The current project is still open.`);
+    const outgoing = sessionRef.current?.id ?? null;
+    // Counted, not owned: of overlapping switches away from one project, any
+    // can land last, and the window stays open until every one has.
+    let closing = outgoing && outgoing !== id ? outgoing : null;
+    if (closing) closingRef.current.set(closing, (closingRef.current.get(closing) ?? 0) + 1);
+    // Ends this switch's share of the window, once. A project still open when
+    // the last share ends (every load failed or threw) shows what was kept.
+    const endClosing = () => {
+      if (!closing) return;
+      const project = closing;
+      closing = null;
+      const left = (closingRef.current.get(project) ?? 1) - 1;
+      if (left > 0) {
+        closingRef.current.set(project, left);
         return;
       }
-      await persistence.setActiveSessionId(id);
-      reopeningRef.current = id;
-      // Rollbacks saved after the load above are missing from it (BI-101).
-      const opened = withPendingRollbacks(loaded.session);
-      pendingRollbacksRef.current.delete(id);
-      if (opened === loaded.session) {
-        sessionRef.current = opened;
-        setSession(opened);
-      } else {
-        commit(opened); // persists the rollback over the stale stored copy
+      closingRef.current.delete(project);
+      const kept = pendingErrorsRef.current.get(project);
+      if (kept && sessionRef.current?.id === project) {
+        pendingErrorsRef.current.delete(project);
+        setError((shown) => (shown ? `${shown} ${kept}` : kept));
       }
-      setActiveTaskId(opened.tasks[0]?.id ?? null);
-      const adopted = await syncImagegenLink(opened);
-      if (adopted) commit(adopted);
-      // After the link sync, which can set its own error and whose commit clears
-      // the banner (BI-100). Only if this project is still the open one.
-      if (reopeningRef.current !== id) return;
-      reopeningRef.current = null;
-      const pending = pendingErrorsRef.current.get(id);
-      if (pending && sessionRef.current?.id === id) {
-        pendingErrorsRef.current.delete(id);
-        setError((shown) => (shown ? `${shown} ${pending}` : pending));
+    };
+    void (async () => {
+      try {
+        const loaded = await persistence.loadSession(id);
+        if (loaded.status !== 'ok') {
+          // The index entry outlives a session the load guards reject, so this is
+          // reachable from the switcher. Explain it instead of letting the
+          // <select> snap silently back to the current project (BI-030.4).
+          const unreadable = unreadableSessionReason(loaded);
+          if (unreadable) setError(`${unreadable} The current project is still open.`);
+          return;
+        }
+        await persistence.setActiveSessionId(id);
+        reopeningRef.current = id;
+        // The banner is the previous project's; without this, a switch that runs
+        // no commit would append this project's kept failure to it (BI-105).
+        setError(null);
+        // Rollbacks saved after the load above are missing from it (BI-101).
+        const opened = withPendingRollbacks(loaded.session);
+        pendingRollbacksRef.current.delete(id);
+        if (opened === loaded.session) {
+          sessionRef.current = opened;
+          setSession(opened);
+        } else {
+          commit(opened); // persists the rollback over the stale stored copy
+        }
+        // Closed now: bannerFor keeps its failures by the open-project check.
+        endClosing();
+        setActiveTaskId(opened.tasks[0]?.id ?? null);
+        const adopted = await syncImagegenLink(opened);
+        if (adopted) commit(adopted);
+        // After the link sync, which can set its own error and whose commit clears
+        // the banner (BI-100). Only if this project is still the open one.
+        if (reopeningRef.current !== id) return;
+        reopeningRef.current = null;
+        const pending = pendingErrorsRef.current.get(id);
+        if (pending && sessionRef.current?.id === id) {
+          pendingErrorsRef.current.delete(id);
+          setError((shown) => (shown ? `${shown} ${pending}` : pending));
+        }
+      } finally {
+        endClosing();
       }
     })();
   }
@@ -750,6 +786,8 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
    * write may have stopped halfway, and dropping it left `approved/` or
    * `selection.json` half-written with no word. A later success does not clear
    * it — a stale message is cheaper than a lost one. Memory only: a reload loses it.
+   * A project `switchSession` is closing or reopening counts as closed, since the
+   * switch clears or replaces the banner (BI-100, BI-105).
    *
    * Only failures are reported. A success has nothing to say, and clearing the
    * banner on one erased whatever another operation had put there, a just-shown
@@ -758,7 +796,11 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
    */
   function bannerFor(project: Session): (message: string) => void {
     return (message) => {
-      if (sessionRef.current?.id === project.id && reopeningRef.current !== project.id) {
+      if (
+        sessionRef.current?.id === project.id &&
+        reopeningRef.current !== project.id &&
+        !closingRef.current.has(project.id)
+      ) {
         setError(message);
         return;
       }
