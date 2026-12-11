@@ -496,6 +496,13 @@ describe('unreadable stored sessions (BI-030.4)', () => {
  * imagegen seam is injected (the hook's own `ImagegenApi` parameter), so these
  * pin the orchestration + sibling-approval guards, not the FSA layer.
  */
+/**
+ * The folder {@link recordingImagegen} serves. A test that expects writes links
+ * it first (`link(result, RECORDING_ROOT)`): an unbound project pins no root,
+ * whatever is live (BI-112).
+ */
+const RECORDING_ROOT = '/imagegen';
+
 function recordingImagegen(batches: Record<number, RoundBatch>): {
   api: ImagegenApi;
   promoted: string[];
@@ -509,7 +516,7 @@ function recordingImagegen(batches: Record<number, RoundBatch>): {
   const selections: Array<{ round: number; tasks: RoundSelectionTask[] }> = [];
   const conflicts: string[] = [];
   const api: ImagegenApi = {
-    root: '/imagegen',
+    root: RECORDING_ROOT,
     linked: true,
     setLinkedRoot: async (path) => ({ ok: true, value: path }),
     browse: async () => ({ ok: true, value: { path: '/home', parent: null, entries: [] } }),
@@ -600,6 +607,7 @@ describe('reversible approve (BI-030.2)', () => {
     });
     const { result } = renderHook(() => useWorkspace(api));
     await waitFor(() => expect(result.current.ready).toBe(true));
+    await link(result, RECORDING_ROOT);
     const { taskId, imageIds } = await loadHero(result, 1);
 
     await act(async () => result.current.setImageDecision(taskId, imageIds[0]!, 'approved'));
@@ -616,6 +624,7 @@ describe('reversible approve (BI-030.2)', () => {
     const { api, unpromoted, selections } = recordingImagegen({ 1: roundBatch(1, ['hero-001.jpg']) });
     const { result } = renderHook(() => useWorkspace(api));
     await waitFor(() => expect(result.current.ready).toBe(true));
+    await link(result, RECORDING_ROOT);
     const { taskId, imageIds } = await loadHero(result, 1);
 
     await act(async () => result.current.setImageDecision(taskId, imageIds[0]!, 'approved'));
@@ -641,6 +650,7 @@ describe('reversible approve (BI-030.2)', () => {
     });
     const { result } = renderHook(() => useWorkspace(api));
     await waitFor(() => expect(result.current.ready).toBe(true));
+    await link(result, RECORDING_ROOT);
     const { taskId, imageIds } = await loadHero(result, 1);
 
     await act(async () => result.current.setImageDecision(taskId, imageIds[0]!, 'approved'));
@@ -656,22 +666,23 @@ describe('reversible approve (BI-030.2)', () => {
   });
 
   it('is a silent no-op when the imagegen folder is not linked', async () => {
-    const { api, unpromoted, selections } = recordingImagegen({ 1: roundBatch(1, ['hero-001.jpg']) });
+    const { api, promoted, unpromoted, selections } = recordingImagegen({
+      1: roundBatch(1, ['hero-001.jpg']),
+    });
     const state = { api };
     const { result, rerender } = renderHook(() => useWorkspace(state.api));
     await waitFor(() => expect(result.current.ready).toBe(true));
+    // An unbound project holding a round's images, as an imported backup does.
     const { taskId, imageIds } = await loadHero(result, 1);
-
-    await act(async () => result.current.setImageDecision(taskId, imageIds[0]!, 'approved'));
-    await waitFor(() => expect(selections).toHaveLength(1));
-
-    // The user unlinks the folder, then clears the approve.
     state.api = { ...api, root: null, linked: false };
     rerender();
+
+    await act(async () => result.current.setImageDecision(taskId, imageIds[0]!, 'approved'));
     await act(async () => result.current.setImageDecision(taskId, imageIds[0]!, 'undecided'));
 
+    expect(promoted).toEqual([]);
     expect(unpromoted).toEqual([]);
-    expect(selections).toHaveLength(1);
+    expect(selections).toEqual([]);
     expect(result.current.error).toBeNull();
   });
 
@@ -682,6 +693,7 @@ describe('reversible approve (BI-030.2)', () => {
     });
     const { result } = renderHook(() => useWorkspace(api));
     await waitFor(() => expect(result.current.ready).toBe(true));
+    await link(result, RECORDING_ROOT);
 
     const r1 = await loadHero(result, 1);
     await act(async () => result.current.setImageDecision(r1.taskId, r1.imageIds[0]!, 'approved'));
@@ -723,6 +735,7 @@ describe('approve collision guard (BI-032)', () => {
     const { api, promoted } = recordingImagegen({ 1: roundBatch(1, ['hero-001.jpg']) });
     const { result } = renderHook(() => useWorkspace(api));
     await waitFor(() => expect(result.current.ready).toBe(true));
+    await link(result, RECORDING_ROOT);
     const { taskId, imageIds } = await loadHero(result, 1);
 
     await act(async () => result.current.setImageDecision(taskId, imageIds[0]!, 'approved'));
@@ -736,6 +749,7 @@ describe('approve collision guard (BI-032)', () => {
     const { api, promoted, selections, conflicts } = twoRounds();
     const { result } = renderHook(() => useWorkspace(api));
     await waitFor(() => expect(result.current.ready).toBe(true));
+    await link(result, RECORDING_ROOT);
 
     const r1 = await loadHero(result, 1);
     await act(async () => result.current.setImageDecision(r1.taskId, r1.imageIds[0]!, 'approved'));
@@ -759,6 +773,7 @@ describe('approve collision guard (BI-032)', () => {
     const { api, promoted, selections, conflicts } = twoRounds();
     const { result } = renderHook(() => useWorkspace(api));
     await waitFor(() => expect(result.current.ready).toBe(true));
+    await link(result, RECORDING_ROOT);
 
     const r1 = await loadHero(result, 1);
     await act(async () => result.current.setImageDecision(r1.taskId, r1.imageIds[0]!, 'approved'));
@@ -786,6 +801,7 @@ describe('approve collision guard (BI-032)', () => {
     const { api, promoted, conflicts } = twoRounds();
     const { result } = renderHook(() => useWorkspace(api));
     await waitFor(() => expect(result.current.ready).toBe(true));
+    await link(result, RECORDING_ROOT);
 
     const r1 = await loadHero(result, 1);
     await act(async () => result.current.setImageDecision(r1.taskId, r1.imageIds[0]!, 'approved'));
@@ -822,6 +838,7 @@ describe('approve collision guard (BI-032)', () => {
     };
     const { result } = renderHook(() => useWorkspace(api));
     await waitFor(() => expect(result.current.ready).toBe(true));
+    await link(result, RECORDING_ROOT);
     const { taskId, imageIds } = await loadHero(result, 1);
 
     await act(async () => result.current.setImageDecision(taskId, imageIds[0]!, 'kept'));
@@ -848,6 +865,7 @@ describe('approve collision guard (BI-032)', () => {
     };
     const { result } = renderHook(() => useWorkspace(api));
     await waitFor(() => expect(result.current.ready).toBe(true));
+    await link(result, RECORDING_ROOT);
     const { taskId, imageIds } = await loadHero(result, 1);
 
     await act(async () => result.current.setImageDecision(taskId, imageIds[0]!, 'kept'));
@@ -958,6 +976,7 @@ describe('delete-task retraction (BI-033)', () => {
     });
     const { result } = renderHook(() => useWorkspace(api));
     await waitFor(() => expect(result.current.ready).toBe(true));
+    await link(result, RECORDING_ROOT);
     const { taskId, imageIds } = await loadHero(result, 1);
 
     await act(async () => result.current.setImageDecision(taskId, imageIds[0]!, 'approved'));
@@ -977,6 +996,7 @@ describe('delete-task retraction (BI-033)', () => {
     });
     const { result } = renderHook(() => useWorkspace(api));
     await waitFor(() => expect(result.current.ready).toBe(true));
+    await link(result, RECORDING_ROOT);
     const { taskId, imageIds } = await loadHero(result, 1);
 
     await act(async () => result.current.setImageDecision(taskId, imageIds[0]!, 'approved'));
@@ -996,6 +1016,7 @@ describe('delete-task retraction (BI-033)', () => {
     });
     const { result } = renderHook(() => useWorkspace(api));
     await waitFor(() => expect(result.current.ready).toBe(true));
+    await link(result, RECORDING_ROOT);
     await loadHero(result, 1);
     const { taskId } = await loadHero(result, 2);
 
@@ -1048,6 +1069,7 @@ describe('delete-task retraction (BI-033)', () => {
     });
     const { result } = renderHook(() => useWorkspace(api));
     await waitFor(() => expect(result.current.ready).toBe(true));
+    await link(result, RECORDING_ROOT);
     const { taskId, imageIds } = await loadHero(result, 1);
     await act(async () => result.current.setImageDecision(taskId, imageIds[0]!, 'approved'));
     await waitFor(() => expect(selections).toHaveLength(1));
@@ -2593,6 +2615,7 @@ describe('iterate save ack (BI-057)', () => {
     });
     const { result } = renderHook(() => useWorkspace(api));
     await waitFor(() => expect(result.current.ready).toBe(true));
+    await link(result, RECORDING_ROOT);
     const { taskId, imageIds } = await loadHero(result, 1);
 
     await act(async () => {
@@ -2626,6 +2649,7 @@ describe('iterate save ack (BI-057)', () => {
     });
     const { result } = renderHook(() => useWorkspace(api));
     await waitFor(() => expect(result.current.ready).toBe(true));
+    await link(result, RECORDING_ROOT);
     const { taskId, imageIds } = await loadHero(result, 1);
     await act(async () => result.current.setTaskPrompt(taskId, 'the still prompt'));
 
@@ -2642,6 +2666,7 @@ describe('iterate save ack (BI-057)', () => {
     });
     const { result } = renderHook(() => useWorkspace(api));
     await waitFor(() => expect(result.current.ready).toBe(true));
+    await link(result, RECORDING_ROOT);
     const { taskId, imageIds } = await loadHero(result, 1);
 
     await act(async () => {
@@ -2668,6 +2693,7 @@ describe('iterate save ack (BI-057)', () => {
     api.writeSelection = async () => ({ ok: false, error: 'disk full' });
     const { result } = renderHook(() => useWorkspace(api));
     await waitFor(() => expect(result.current.ready).toBe(true));
+    await link(result, RECORDING_ROOT);
     const { taskId, imageIds } = await loadHero(result, 1);
 
     await act(async () => {
@@ -2684,6 +2710,7 @@ describe('iterate save ack (BI-057)', () => {
     });
     const { result } = renderHook(() => useWorkspace(api));
     await waitFor(() => expect(result.current.ready).toBe(true));
+    await link(result, RECORDING_ROOT);
     const { taskId, imageIds } = await loadHero(result, 1);
 
     await act(async () => {
@@ -2767,6 +2794,7 @@ describe('captured mutators build on the latest session (BI-094)', () => {
     const { api, promoted, selections } = recordingImagegen({ 1: roundBatch(1, ['hero-001.jpg']) });
     const { result } = renderHook(() => useWorkspace(api));
     await waitFor(() => expect(result.current.ready).toBe(true));
+    await link(result, RECORDING_ROOT);
 
     // Captured from a render whose session has no Hero task yet.
     const setImageDecision = result.current.setImageDecision;
@@ -2784,6 +2812,7 @@ describe('captured mutators build on the latest session (BI-094)', () => {
     const { api, selections } = recordingImagegen({ 1: roundBatch(1, ['hero-001.jpg']) });
     const { result } = renderHook(() => useWorkspace(api));
     await waitFor(() => expect(result.current.ready).toBe(true));
+    await link(result, RECORDING_ROOT);
 
     // Captured from a render whose session has no Hero task yet.
     const requestNextRound = result.current.requestNextRound;
@@ -2802,7 +2831,8 @@ describe('captured mutators build on the latest session (BI-094)', () => {
     const fake = pinningImagegen({ 1: roundBatch(1, ['hero-001.jpg']) });
     const { result } = renderHook(() => useWorkspace(fake.api));
     await waitFor(() => expect(result.current.ready).toBe(true));
-    // Alpha is unbound, so `pinImagegenRoot` hands back whatever link is live.
+    // Alpha is unbound: the live link only lets its round load, since an unbound
+    // project pins no root (BI-112).
     fake.point('/Code/alpha/imagegen');
     const { taskId, imageIds } = await loadHero(result, 1);
     const requestNextRound = result.current.requestNextRound;
@@ -2819,5 +2849,29 @@ describe('captured mutators build on the latest session (BI-094)', () => {
     expect(fake.writes).toEqual([]);
     expect(result.current.error).toBe(null);
     expect(result.current.notice).toBe(null);
+  });
+});
+
+describe('an unbound project pins no root (BI-112)', () => {
+  it('writes nothing into a live folder it is not bound to', async () => {
+    // The live link is another folder's, as a closure captured before a switch reads it.
+    const { api, promoted, unpromoted, selections } = recordingImagegen({
+      1: roundBatch(1, ['hero-001.jpg']),
+    });
+    const { result } = renderHook(() => useWorkspace(api));
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    const { taskId, imageIds } = await loadHero(result, 1);
+    expect(result.current.session!.imagegenRoot ?? null).toBe(null);
+
+    await act(async () => result.current.setImageDecision(taskId, imageIds[0]!, 'approved'));
+    await act(async () => result.current.requestNextRound(taskId, imageIds[0]!, 'tighter'));
+    // The next-round request asks for a folder, as it does for any unbound project.
+    expect(result.current.error).toBe(UNLINKED_FOLDER_MESSAGE);
+    await act(async () => result.current.deleteTask(taskId, { removeApproved: true }));
+
+    // pre-fix: the approve promoted hero-001.jpg into /imagegen and wrote two entries there.
+    expect(promoted).toEqual([]);
+    expect(unpromoted).toEqual([]);
+    expect(selections).toEqual([]);
   });
 });

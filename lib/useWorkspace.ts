@@ -785,11 +785,14 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
    * (BI-093): the live link, read once before any await, and only when it is
    * the project's own folder. A bound project whose folder is not live — still
    * linking after a switch, rejected, or momentarily another project's — gets
-   * `null`, so the operation writes nothing rather than into another repo.
+   * `null`, so the operation writes nothing rather than into another repo. An
+   * unbound project gets `null` too, whatever is live (BI-112): no folder is its
+   * own, and `imagegen.root` is the render-captured value, which a closure from
+   * before a switch still reads as the previous project's folder.
    */
   function pinImagegenRoot(project: Session): string | null {
     const live = imagegen.root;
-    return project.imagegenRoot && live !== project.imagegenRoot ? null : live;
+    return project.imagegenRoot && live === project.imagegenRoot ? live : null;
   }
 
   /**
