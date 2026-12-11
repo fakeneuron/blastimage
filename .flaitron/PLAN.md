@@ -23,6 +23,7 @@ See [.flaitron/core/SPEC.md](core/SPEC.md) for the canonical workflow contract.
 - [ ] **BI-104** [light] | realpath-pin-mismatch — a bound project whose folder resolves to a different realpath refuses every imagegen write: `pinImagegenRoot` compares strings exactly; rebind to `/link`'s canonical root.
 - [ ] **BI-106** [light] | reopen-autoload-clears-kept — the reopen's auto-load (`Workspace.tsx` → `loadRound`) clears the banner on success, wiping a kept failure (BI-100) moments after it is shown; drop that clear or show the failure after the auto-load.
 - [ ] **BI-107** [light] | next-round-stale-session — `requestNextRound` pins the render-captured `session`, not `sessionRef.current` (BI-094 rule), so a held callback can write an unbound project's iterate into the live folder; read the ref.
+- [ ] **BI-108** [moderate] | load-banner-never-clears — after BI-106 a successful `loadRound` never clears a stale load banner, and the named-round commit still wipes a kept failure (BI-100); clear only `loadRound`'s own message, add tests.
 
 ## Future Opportunities
 
