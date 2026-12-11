@@ -23,6 +23,7 @@ See [.flaitron/core/SPEC.md](core/SPEC.md) for the canonical workflow contract.
 - [ ] **BI-108** [moderate] | load-banner-never-clears — after BI-106 a successful `loadRound` never clears a stale load banner, and the named-round commit still wipes a kept failure (BI-100); clear only `loadRound`'s own message, add tests.
 - [ ] **BI-109** [light] | autoload-guard-failed-load — `Workspace.tsx`'s auto-load guard stays set after a failed same-project load (null or rejection), and s1 → linked s2 → s1 starts a second load while the first is pending; key the guard on a load token.
 - [ ] **BI-110** [light] | remote-blob-soft-404 — `resolveImageBlob` still exports a remote URL that answers 200 with an HTML "link expired" page; reject non-`image/*`/`video/*` blob types after checking what Grok's CDN returns.
+- [ ] **BI-111** [moderate] | autoload-rearm-sync-signal — BI-103's re-arm reads effect-set `openSessionId`; a load dropped before the switch's render commits never re-arms, so reopening skips auto-load. Key it on `loadRound`'s drop signal.
 
 ## Future Opportunities
 
