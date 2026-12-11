@@ -20,11 +20,11 @@
  * is unchanged across that swap — `useWorkspace` and `ResolvedImage` never knew
  * which side of the wire the bytes came from.
  *
- * Two members are now vestigial by design rather than removed:
- * `retainDisplayUrl` has nothing to pin (a route URL is not an object URL the
- * provider must keep alive), and `blobEpoch` survives as the cache-buster
- * appended to a reloaded round's image URLs — the same staleness signal
- * BI-042.2 introduced, spent on HTTP caching instead of `URL.revokeObjectURL`.
+ * `blobEpoch` outlived the blob cache it was named for: it survives as the
+ * cache-buster appended to a reloaded round's image URLs — the same staleness
+ * signal BI-042.2 introduced, spent on HTTP caching instead of
+ * `URL.revokeObjectURL`. Its companion, the per-image hold that pinned an
+ * object URL while it was on screen, had nothing left to pin and is gone (BI-097).
  */
 
 import {
@@ -119,19 +119,11 @@ export interface ImagegenApi {
    * the `v=` parameter that defeats the browser's own HTTP cache.
    */
   blobEpoch: number;
-  /**
-   * Marks `blobUrl` as on screen. Retained for the consumer contract BI-042.2
-   * established; with images served over HTTP there is no object URL whose
-   * lifetime the provider owns, so this is a no-op returning a no-op release.
-   */
-  retainDisplayUrl: (blobUrl: string) => () => void;
   /** The sole URL→bytes path (BI-029.2) — see {@link import('./imageBlob').resolveImageBlob}. */
   resolveBlob: ImageBlobResolver;
 }
 
 const ImagegenContext = createContext<ImagegenApi | null>(null);
-
-const NO_RELEASE = (): void => {};
 
 export function ImagegenProvider({ children }: { children: ReactNode }) {
   // `rootRef` is what the callbacks read, so linking a folder does not re-mint
@@ -231,8 +223,6 @@ export function ImagegenProvider({ children }: { children: ReactNode }) {
     [blobEpoch],
   );
 
-  const retainDisplayUrl = useCallback((): (() => void) => NO_RELEASE, []);
-
   const resolveBlob = useCallback(
     async (url: string): Promise<Blob> => resolveImageBlob(url, rootRef.current),
     [],
@@ -256,7 +246,6 @@ export function ImagegenProvider({ children }: { children: ReactNode }) {
       approvedConflict,
       resolveDisplayUrl,
       blobEpoch,
-      retainDisplayUrl,
       resolveBlob,
     }),
     [
@@ -272,7 +261,6 @@ export function ImagegenProvider({ children }: { children: ReactNode }) {
       approvedConflict,
       resolveDisplayUrl,
       blobEpoch,
-      retainDisplayUrl,
       resolveBlob,
     ],
   );

@@ -13,8 +13,9 @@
  * `imagegen:` URL resolves by fetching the app's own `/api/imagegen/file`
  * route — which is why this now works in Safari and Brave, where the File
  * System Access handle this parameter used to carry never existed.
- * {@link import('./ImagegenContext').ImagegenProvider} binds the root once and
- * hands callers the one-argument {@link ImageBlobResolver}.
+ * {@link import('./ImagegenContext').ImagegenProvider} hands callers the
+ * one-argument {@link ImageBlobResolver}, which reads whichever root is live at
+ * the moment it is called rather than one captured when it was made.
  */
 
 import { imagegenFileUrl } from './imagegenClient';

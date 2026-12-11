@@ -19,8 +19,11 @@
  * they are handed (`lib/imagegenServerFs.ts`) and refuse cross-origin callers
  * outright (`lib/imagegenGuard.ts`).
  *
- * Every function returns the same `Result<T>` the FSA layer returned, so the
- * `ImagegenApi` surface in `lib/ImagegenContext.tsx` is unchanged.
+ * The route calls that link, browse, read or write return the same `Result<T>`
+ * the FSA layer returned, so the `ImagegenApi` surface in
+ * `lib/ImagegenContext.tsx` is unchanged. The two list lookups
+ * (`suggestedRoots`, `listRounds`) answer an empty list on failure instead,
+ * and the local helpers (stored-root adoption, `imagegenFileUrl`) touch no route.
  */
 
 import type { DirectoryListing } from './imagegenServerFs';

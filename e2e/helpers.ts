@@ -18,7 +18,7 @@ import { expect, type Page } from '@playwright/test';
  *
  * The flow copies the fixture rather than linking it in place because both
  * callers write under the linked root — Approve emits `approved/`, Iterate
- * emits `rounds/r1/selection.json`. That is the contract in `CLAUDE.md`
+ * emits `rounds/r1/selection.json`. That is the contract in `AGENTS.md`
  * §Stack "Testing".
  *
  * Two committed roots (BI-078.4): `imagegen` (the still round every spec
