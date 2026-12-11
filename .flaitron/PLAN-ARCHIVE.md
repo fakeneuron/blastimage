@@ -2,6 +2,10 @@
 
 Closed rows moved verbatim from [PLAN.md](PLAN.md) per [Completed rotation](core/SPEC/plan-filing.md#-completed-rotation).
 
+## Completed 2026-11
+
+- [x] **BI-80** [light] | ci-job-timeouts — set `timeout-minutes` on every `.github/workflows/ci.yml` job to the NAT-528 defaults: `ci` 30 (unit plus build), `secrets` 15, `landing` 30 (astro check plus build), `e2e` 20→30; no tasknote. Completed 2026-11-05.
+
 ## Completed 2026-10
 
 - [x] **TEST-EPIC-012** [medium]🧩 | test-reach — Completed 2026-10-18.
@@ -41,6 +45,40 @@ Closed rows moved verbatim from [PLAN.md](PLAN.md) per [Completed rotation](core
 - [x] **TEST-010** [light] | playwright-spine — Completed 2026-10-07.
 
 - [x] **CORE-009** [medium] | flaitron rename review — Completed 2026-10-05.
+
+- [x] **CORE-015** [light]🔧 [unattended] | dev-vars-ignores — landed in CORE-014's commit (split from CORE-014 by 8f4f290 after that run had already made the edit): root `.gitignore` `.dev.vars*` / `!.dev.vars.example`; operator-run `git check-ignore -q --no-index` gave 0/0/0/1 at root and `landing/`. Completed 2026-10-29.
+
+- [x] **CORE-014** [moderate] | secrets-posture — Completed 2026-10-29.
+
+- [x] **BI-076** [moderate] | narrow-viewport-decision — Completed 2026-10-26.
+
+- [x] **DEPLOY-005** [light]🔧 [unattended] | eslint-10-natabula-config — Completed 2026-10-19.
+
+- [x] **BI-073** [light]🔧 [unattended] | dev-url-origin — Completed 2026-10-19.
+
+- [x] **CORE-013** [medium]🧩 | audit-overlay-deltas — Completed 2026-10-19.
+
+- [x] **BI-072** [!critical] [medium]🧩 | imagegen-symlink-confinement — Completed 2026-10-19.
+
+- [x] **BI-074** [light] | adopt-stale-prereq — deleted the bootstrap-era "blastimage must be pushed to GitHub first" prerequisite from `docs/ADOPT.md` §Prerequisites (`origin/main` exists; Troubleshooting still covers an aborted add). Surfaced by audit-docs 2026-10-19 (Finding #2, Low), fixed inline.
+
+- [x] **BI-075** [light] | readme-vision-link — added `VISION.md` to `README.md` §Docs, the only doc index that omitted it. Surfaced by audit-docs 2026-10-19 (Finding #3, Low), fixed inline.
+
+- [x] **DEPLOY-EPIC-014** [light]🔧 | upkeep-honesty — Completed 2026-10-19.
+  - [x] **DEPLOY-014.2** [light]🔧 [unattended] | dependabot-claim-reconcile — Completed 2026-10-18.
+  - [x] **DEPLOY-014.3** [light]🔧 [unattended] | landing-dep-gates — Completed 2026-10-18.
+  - [x] **DEPLOY-014.4** [light]🔧 [unattended] | doc-comment-drift — Completed 2026-10-18.
+  - [x] **DEPLOY-014.5** [light]🔧 | arm-dependabot-security — Completed 2026-10-18.
+  - [x] **DEPLOY-014.6** [light]🔧 | landing-go-live — Completed 2026-10-19.
+  - [x] **DEPLOY-014.N** [light]🔧 | upkeep-honesty audit — Completed 2026-10-19.
+
+- [x] **BI-070** [light] [unattended] | link-late-shift — Completed 2026-10-18.
+
+- [x] **BI-071** [light] [unattended] | approve-teardown-race — Completed 2026-10-18.
+
+- [x] **BI-069** [light] [unattended] | webkit-link-flake — Completed 2026-10-18.
+
+- [x] **BI-068** [light] | safari-focus-restore — Completed 2026-10-18.
 
 ## Completed 2026-09
 
