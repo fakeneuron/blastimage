@@ -12,7 +12,7 @@ See [.flaitron/core/SPEC.md](core/SPEC.md) for the canonical workflow contract.
 
 ## Medium
 
-(none)
+- [ ] **BI-113** [light] | typeless-blob-url-export — `resolveImageBlob` rejects typeless same-origin `blob:` URLs as untyped, so export drops them; exempt `blob:` like `data:`, or check media type only for http(s).
 
 ## Low
 
