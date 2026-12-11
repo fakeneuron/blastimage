@@ -310,6 +310,134 @@ describe('Workspace auto-load-round effect (BI-026)', () => {
     expect(loadRound).toHaveBeenCalledTimes(1);
   });
 
+  // BI-109: a failed load spends its opening (no retry loop on re-render) but
+  // not the project — the next opening loads again.
+  it('retries a failed load on the next opening, not within the same one (BI-109)', async () => {
+    const loadRound = vi.fn<() => Promise<ID[] | null>>().mockResolvedValueOnce(null).mockResolvedValue(['t1']);
+    install({ loadRound });
+
+    const { rerender } = render(<Workspace />);
+    await flush();
+    rerender(<Workspace />);
+    await flush();
+    expect(loadRound).toHaveBeenCalledTimes(1);
+
+    install({ loadRound, imagegenLinked: false, session: makeSession({ id: 's2', name: 'Other' }) });
+    rerender(<Workspace />);
+    await flush();
+    install({ loadRound });
+    rerender(<Workspace />);
+    await flush();
+
+    expect(loadRound).toHaveBeenCalledTimes(2);
+  });
+
+  it('catches a rejected load and retries it on the next opening (BI-109)', async () => {
+    const loadRound = vi
+      .fn<() => Promise<ID[] | null>>()
+      .mockRejectedValueOnce(new Error('boom'))
+      .mockResolvedValue(['t1']);
+    install({ loadRound });
+
+    const { rerender } = render(<Workspace />);
+    await flush();
+    rerender(<Workspace />);
+    await flush();
+    expect(loadRound).toHaveBeenCalledTimes(1);
+
+    install({ loadRound, imagegenLinked: false, session: makeSession({ id: 's2', name: 'Other' }) });
+    rerender(<Workspace />);
+    await flush();
+    install({ loadRound });
+    rerender(<Workspace />);
+    await flush();
+
+    expect(loadRound).toHaveBeenCalledTimes(2);
+  });
+
+  // BI-111 (merged into BI-109): `loadRound` drops on `sessionRef`, set before
+  // the switch's render commits, so the drop can resolve while Workspace still
+  // sees the project open. It must not spend the project's next opening.
+  it('fires on reopen after a drop that resolved before the switch rendered (BI-111)', async () => {
+    let resolveLoad: (ids: ID[] | null) => void = () => {};
+    const loadRound = vi
+      .fn<() => Promise<ID[] | null>>()
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveLoad = resolve; }))
+      .mockResolvedValue(['t1']);
+    install({ loadRound });
+
+    const { rerender } = render(<Workspace />);
+    await flush();
+
+    // Dropped (`null`) while s1 is still the rendered project.
+    resolveLoad(null);
+    await flush();
+
+    install({ loadRound, imagegenLinked: false, session: makeSession({ id: 's2', name: 'Other' }) });
+    rerender(<Workspace />);
+    await flush();
+    install({ loadRound });
+    rerender(<Workspace />);
+    await flush();
+
+    expect(loadRound).toHaveBeenCalledTimes(2);
+  });
+
+  it('never runs two loads at once for a project across s1 → linked s2 → s1 (BI-109)', async () => {
+    const resolvers: Array<(ids: ID[] | null) => void> = [];
+    const loadRound = vi.fn<() => Promise<ID[] | null>>(
+      () => new Promise((resolve) => { resolvers.push(resolve); }),
+    );
+    install({ loadRound });
+
+    const { rerender } = render(<Workspace />);
+    await flush();
+    install({ loadRound, session: makeSession({ id: 's2', name: 'Other' }) });
+    rerender(<Workspace />);
+    await flush();
+    expect(loadRound).toHaveBeenCalledTimes(2);
+
+    // Back on s1 while its first load is still pending: no second s1 load.
+    install({ loadRound });
+    rerender(<Workspace />);
+    await flush();
+    expect(loadRound).toHaveBeenCalledTimes(2);
+
+    // s2's load settles as dropped; s1's settles with tasks while s1 is open.
+    resolvers[1]!(null);
+    await flush();
+    resolvers[0]!(['t1', 't2']);
+    await flush();
+
+    // The pending load satisfied the reopen: nothing re-fires, and its ids
+    // belong to the open project, so bulk review opens for them.
+    expect(loadRound).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole('heading', { name: /Bulk review · 2 tasks/ })).toBeTruthy();
+  });
+
+  it('gives a reopen its own load when the pending one settles as dropped (BI-109)', async () => {
+    const resolvers: Array<(ids: ID[] | null) => void> = [];
+    const loadRound = vi.fn<() => Promise<ID[] | null>>(
+      () => new Promise((resolve) => { resolvers.push(resolve); }),
+    );
+    install({ loadRound });
+
+    const { rerender } = render(<Workspace />);
+    await flush();
+    install({ loadRound, session: makeSession({ id: 's2', name: 'Other' }) });
+    rerender(<Workspace />);
+    await flush();
+    install({ loadRound });
+    rerender(<Workspace />);
+    await flush();
+    expect(loadRound).toHaveBeenCalledTimes(2);
+
+    // s1's first load was dropped during the s2 visit: the reopen loads now.
+    resolvers[0]!(null);
+    await flush();
+    expect(loadRound).toHaveBeenCalledTimes(3);
+  });
+
   it('chip click selects the round view instead of re-ingesting (BI-053.4)', async () => {
     const loadRound = vi.fn(async () => ['t1']);
     const setCurrentRound = vi.fn();

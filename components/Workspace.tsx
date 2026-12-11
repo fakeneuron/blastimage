@@ -57,36 +57,59 @@ function WorkspaceInner() {
   const [showLinkPicker, setShowLinkPicker] = useState(false);
 
   // Auto-ingest every missing round once the imagegen folder link and round
-  // list resolve (BI-053.3, replacing BI-026 latest-only). One-shot per
-  // session so a project switch re-fires; `currentRound` already being set
-  // does not skip (ingest-missing is safe, and remount must still pick up
-  // new rounds). Opens bulk review when the ingest returns >1 task.
-  const autoLoadedForSession = useRef<string | null>(null);
+  // list resolve (BI-053.3, replacing BI-026 latest-only). One load per
+  // opening of a project, so a switch back re-fires; `currentRound` already
+  // being set does not skip (ingest-missing is safe, and remount must still
+  // pick up new rounds). Opens bulk review when the ingest returns >1 task.
+  //
+  // Keyed on an opening token, not the project id (BI-109). The effect re-runs
+  // on every render (`loadRound` is not memoized), so a failed load cannot
+  // re-arm within its opening without looping; it leaves the opening spent and
+  // the next opening fires. A project never has two loads at once: a reopen
+  // made while its load is pending waits for that load to settle.
   const { ready, imagegenLinked, availableRounds, loadRound, session } = ws;
   const sessionId = session?.id ?? null;
-  // The project on screen now, read after the load's await (BI-103). Updated in
-  // an effect, so it is current by the time any awaited continuation runs.
+  // The project on screen now and its opening, read after the load's await.
+  // Updated in an effect declared before the auto-load effect, so it is
+  // current both there and in any awaited continuation.
   const openSessionId = useRef<string | null>(null);
+  const openToken = useRef(0);
   useEffect(() => {
+    // Compared, not just bumped: a StrictMode effect replay is not an opening.
+    if (openSessionId.current === sessionId) return;
     openSessionId.current = sessionId;
+    openToken.current += 1;
   }, [sessionId]);
+  const autoLoadedToken = useRef<number | null>(null);
+  const autoLoadsInFlight = useRef(new Set<string>());
+  // Bumped when a load settles, so a reopen that waited on it gets its turn.
+  const [autoLoadSettled, setAutoLoadSettled] = useState(0);
   useEffect(() => {
     if (!ready || !imagegenLinked || sessionId === null) return;
     if (availableRounds.length === 0) return;
-    if (autoLoadedForSession.current === sessionId) return;
-    autoLoadedForSession.current = sessionId;
+    if (autoLoadedToken.current === openToken.current) return;
+    if (autoLoadsInFlight.current.has(sessionId)) return;
+    autoLoadedToken.current = openToken.current;
+    autoLoadsInFlight.current.add(sessionId);
     void (async () => {
-      const loaded = await loadRound();
-      // A switch drops the load (BI-098) by the same id test. If the project
-      // switched to never runs this effect, the guard still names the dropped
-      // project and reopening it would skip its auto-load: re-arm it (BI-103).
-      if (openSessionId.current !== sessionId) {
-        if (autoLoadedForSession.current === sessionId) autoLoadedForSession.current = null;
-        return;
+      let loaded: ID[] | null = null;
+      try {
+        loaded = await loadRound();
+      } catch {
+        // An unexpected throw counts as a failed load; `loadRound` reports its
+        // own failures to the banner.
+      } finally {
+        autoLoadsInFlight.current.delete(sessionId);
       }
-      if (loaded && loaded.length > 1) setBulkTaskIds(loaded);
+      // A `null` (failed, or dropped by a switch, BI-098) satisfies no opening;
+      // a result satisfies the project's current one if it is still open.
+      if (openSessionId.current === sessionId && loaded !== null) {
+        autoLoadedToken.current = openToken.current;
+        if (loaded.length > 1) setBulkTaskIds(loaded);
+      }
+      setAutoLoadSettled((n) => n + 1);
     })();
-  }, [ready, imagegenLinked, availableRounds.length, loadRound, sessionId]);
+  }, [ready, imagegenLinked, availableRounds.length, loadRound, sessionId, autoLoadSettled]);
 
   // Resolve the open image from current session state so it reflects live edits.
   const feedbackImage = feedbackFor

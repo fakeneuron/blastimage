@@ -20,9 +20,7 @@ See [.flaitron/core/SPEC.md](core/SPEC.md) for the canonical workflow contract.
 - [ ] **BI-102** [moderate] | closed-project-stored-write-race — closed-project stored writes (`generate`'s switched-away save, BI-101's rollback) and a reopen's load can overwrite each other; serialize per project id or compare-and-set.
 - [ ] **BI-104** [light] | realpath-pin-mismatch — a bound project whose folder resolves to a different realpath refuses every imagegen write: `pinImagegenRoot` compares strings exactly; rebind to `/link`'s canonical root.
 - [ ] **BI-108** [moderate] | load-banner-never-clears — after BI-106 a successful `loadRound` never clears a stale load banner, and the named-round commit still wipes a kept failure (BI-100); clear only `loadRound`'s own message, add tests.
-- [ ] **BI-109** [light] | autoload-guard-failed-load — `Workspace.tsx`'s auto-load guard stays set after a failed same-project load (null or rejection), and s1 → linked s2 → s1 starts a second load while the first is pending; key the guard on a load token.
 - [ ] **BI-110** [light] | remote-blob-soft-404 — `resolveImageBlob` still exports a remote URL that answers 200 with an HTML "link expired" page; reject non-`image/*`/`video/*` blob types after checking what Grok's CDN returns.
-- [ ] **BI-111** [moderate] | autoload-rearm-sync-signal — BI-103's re-arm reads effect-set `openSessionId`; a load dropped before the switch's render commits never re-arms, so reopening skips auto-load. Key it on `loadRound`'s drop signal.
 - [ ] **BI-112** [moderate] | unbound-pin-stale-root — `pinImagegenRoot` returns render-captured `imagegen.root` unchecked for an unbound project; a stale closure after `createSession` could write into the previous project's repo.
 
 ## Future Opportunities
@@ -31,6 +29,7 @@ See [.flaitron/core/SPEC.md](core/SPEC.md) for the canonical workflow contract.
 
 ## Completed
 
+- [x] **BI-109** [light] | autoload-guard-failed-load — Completed 2026-12-11.
 - [x] **BI-097** [light] | blob-url-vestiges — Completed 2026-12-11.
 - [x] **BI-095** [light] | remote-blob-status — Completed 2026-12-11.
 - [x] **BI-103** [light] | dropped-autoload-guard — Completed 2026-12-11.
