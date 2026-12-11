@@ -13,7 +13,6 @@ See [.flaitron/core/SPEC.md](core/SPEC.md) for the canonical workflow contract.
 ## Medium
 
 - [ ] **BI-095** [light]🔧 [unattended] | remote-blob-status — `resolveImageBlob` (`lib/imageBlob.ts`) returns `res.blob()` for a non-`imagegen:` URL without checking `res.ok`, so an expired or 404 remote image exports as an error page named `<slug>-<id8>.jpg` and counts as written; throw on `!res.ok` as the `imagegen:` branch does, with a test. Surfaced by audit 2026-12-10 (Finding #3, Medium).
-- [ ] **BI-098** [moderate]🧩 | loadround-switch-race — `loadRound`/`ingestOne` await live-root reads after capturing the session; a mid-load project switch ingests the new project's batch into the old and commits it back over the open one.
 - [ ] **BI-099** [light] | ref-upload-switch-leak — a project switch mid multi-file reference upload adds the remaining files to the newly opened project; capture the session id at drop and refuse adds once it changes.
 
 ## Low
@@ -28,6 +27,7 @@ See [.flaitron/core/SPEC.md](core/SPEC.md) for the canonical workflow contract.
 
 ## Completed
 
+- [x] **BI-098** [moderate]🧩 | loadround-switch-race — Completed 2026-12-10.
 - [x] **BI-094** [moderate]🧩 [unattended] | ref-upload-stale-session — Completed 2026-12-10.
 - [x] **BI-093** [!critical] [heavy]🧠 | pin-imagegen-root — Completed 2026-12-10.
 - [x] **DEPLOY-016** [light] | dev-audit-cross-spawn-ws — Completed 2026-12-04.

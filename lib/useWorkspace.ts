@@ -34,7 +34,7 @@ import {
   roundImageUrl,
   roundNumberFromImageUrl,
 } from './imagegenUrl';
-import type { RoundSummary } from './roundBatch';
+import type { RoundBatch, RoundSummary } from './roundBatch';
 import {
   buildApproveSelectionTask,
   buildIterateSelectionTask,
@@ -1286,21 +1286,12 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
     return { status: 'linked' };
   }
 
-  async function ingestOne(
-    current: Session,
-    target: number,
-  ): Promise<{ session: Session; ids: ID[]; round: number } | null> {
-    const parsed = await imagegen.readRound(target);
-    if (!parsed.ok) {
-      setError(parsed.error);
-      return null;
-    }
-    const batch = parsed.value;
+  function ingestOne(current: Session, batch: RoundBatch): { session: Session; ids: ID[] } {
     const next = ingestRoundBatch(current, batch, (filename) => roundImageUrl(batch.round, filename));
     const ids = batch.tasks
       .map((entry) => next.tasks.find((t) => slugify(t.name) === entry.slug)?.id)
       .filter((id): id is ID => !!id);
-    return { session: next, ids, round: batch.round };
+    return { session: next, ids };
   }
 
   function setCurrentRound(round: number): void {
@@ -1309,23 +1300,38 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
     commit(setCurrentRoundOn(current, round));
   }
 
+  /**
+   * Reads first, then folds (BI-098). Every await is followed by a check that
+   * the project the load started for is still open; a switch drops the load
+   * whole — no commit, no round list, no banner — since its reads belong to a
+   * project no longer on screen. The fold is synchronous and builds on
+   * `sessionRef.current`, not the session captured at the start, so a decision
+   * made while the reads were in flight survives the load's commit (the BI-094
+   * rule, carried across an await).
+   */
   async function loadRound(round?: number): Promise<ID[] | null> {
-    const current = sessionRef.current;
-    if (!current) return null;
+    const project = sessionRef.current;
+    if (!project) return null;
     if (!imagegen.linked) {
       setError(UNLINKED_FOLDER_MESSAGE);
       return null;
     }
+    const stillOpen = () => sessionRef.current?.id === project.id;
     if (round !== undefined) {
-      const result = await ingestOne(current, round);
-      if (!result) return null;
-      commit(setCurrentRoundOn(result.session, result.round));
+      const parsed = await imagegen.readRound(round);
+      if (!stillOpen()) return null;
+      if (!parsed.ok) {
+        setError(parsed.error);
+        return null;
+      }
+      const result = ingestOne(sessionRef.current!, parsed.value);
+      commit(setCurrentRoundOn(result.session, parsed.value.round));
       if (result.ids[0]) setActiveTaskId(result.ids[0]);
-      setError(null);
       return result.ids;
     }
 
     const summaries = await imagegen.listRounds();
+    if (!stillOpen()) return null;
     setRoundSummaries(summaries);
     const rounds = summaries.map((s) => s.round);
     if (!rounds.length) {
@@ -1333,30 +1339,45 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
       return null;
     }
 
-    const already = new Set(sessionRoundNumbers(current));
-    let next = current;
-    let lastIds: ID[] = [];
-    let ingestedAny = false;
+    const already = new Set(sessionRoundNumbers(project));
+    const batches: RoundBatch[] = [];
+    let failure: string | null = null;
     for (const r of rounds) {
       if (already.has(r)) continue;
-      const result = await ingestOne(next, r);
-      if (!result) {
-        const latest = rounds[rounds.length - 1]!;
-        if (next.currentRound == null) next = setCurrentRoundOn(next, latest);
-        if (ingestedAny || next !== current) commit(next);
-        return null;
+      const parsed = await imagegen.readRound(r);
+      if (!stillOpen()) return null;
+      if (!parsed.ok) {
+        failure = parsed.error;
+        break;
       }
+      batches.push(parsed.value);
+    }
+
+    // Re-checked against the latest session: an overlapping load (auto-load
+    // and ↻) may have ingested a round meanwhile, and ingesting it again would
+    // replace its images and their decisions (BI-053.3).
+    const latestSession = sessionRef.current!;
+    const held = new Set(sessionRoundNumbers(latestSession));
+    let next = latestSession;
+    let lastIds: ID[] = [];
+    let ingestedAny = false;
+    for (const batch of batches) {
+      if (held.has(batch.round)) continue;
+      const result = ingestOne(next, batch);
       next = result.session;
       lastIds = result.ids;
       ingestedAny = true;
-      already.add(r);
     }
     const latest = rounds[rounds.length - 1]!;
     if (next.currentRound == null) next = setCurrentRoundOn(next, latest);
-    if (ingestedAny || next !== current) {
-      commit(next);
-      if (ingestedAny && lastIds[0]) setActiveTaskId(lastIds[0]);
+    if (next !== latestSession) commit(next);
+    // After the commit, which clears the banner: a read that failed after
+    // earlier rounds landed still says so.
+    if (failure !== null) {
+      setError(failure);
+      return null;
     }
+    if (ingestedAny && lastIds[0]) setActiveTaskId(lastIds[0]);
     setError(null);
     return ingestedAny ? lastIds : [];
   }

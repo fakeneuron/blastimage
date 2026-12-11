@@ -1444,12 +1444,15 @@ function pinningImagegen(batches: Record<number, RoundBatch>): {
    * link lagging behind the open project.
    */
   point: (path: string | null) => void;
+  /** Holds every `readRound` call until the release — a load's read window (BI-098). */
+  holdReads: () => () => void;
 } {
   const base = recordingImagegen(batches);
   const writes: Array<{ op: WriteOp; root: string }> = [];
   const gates = new Map<WriteOp, Promise<void>>();
   const failing = new Set<WriteOp>();
   let live: string | null = null;
+  let readGate: Promise<void> | null = null;
   /** Records the write; `false` when `fail(op)` asked this call to fail. */
   const record = async (op: WriteOp, root: string): Promise<boolean> => {
     const gate = gates.get(op);
@@ -1471,6 +1474,10 @@ function pinningImagegen(batches: Record<number, RoundBatch>): {
     setLinkedRoot: async (path) => {
       live = path;
       return { ok: true, value: path };
+    },
+    readRound: async (round) => {
+      if (readGate) await readGate;
+      return base.api.readRound(round);
     },
     approvedConflict: async (root) =>
       outcome(await record('approvedConflict', root), false, 'approvedConflict'),
@@ -1495,6 +1502,14 @@ function pinningImagegen(batches: Record<number, RoundBatch>): {
     },
     point: (path) => {
       live = path;
+    },
+    holdReads: () => {
+      let release!: () => void;
+      readGate = new Promise<void>((r) => (release = r));
+      return () => {
+        readGate = null;
+        release();
+      };
     },
   };
 }
@@ -1667,6 +1682,105 @@ describe('a bound project whose folder is not live writes nothing, out loud (BI-
     expect(result.current.session!.tasks.find((t) => t.id === taskId)).toBeUndefined();
     expect(result.current.error).toMatch(/not linked right now.*still on disk/);
     expect(fake.writes).toHaveLength(3);
+  });
+});
+
+/**
+ * `loadRound` awaits a round list and round reads before it commits. A project
+ * switch in that window used to ingest the batch into the session the load
+ * captured and commit it back over the project now open; an edit made to the
+ * same project in that window was overwritten by the capture (BI-098).
+ */
+describe('a round load belongs to the project it started for (BI-098)', () => {
+  type Hook = { current: ReturnType<typeof useWorkspace> };
+
+  /** Beta linked to its own folder, then Alpha linked and open. */
+  async function alphaAndBeta(fake: ReturnType<typeof pinningImagegen>) {
+    const { result } = renderHook(() => useWorkspace(fake.api));
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    await link(result, '/Code/beta/imagegen');
+    const betaId = result.current.session!.id;
+    await act(async () => result.current.createSession('Alpha'));
+    await link(result, '/Code/alpha/imagegen');
+    return { result, alphaId: result.current.session!.id, betaId };
+  }
+
+  async function open(result: Hook, id: string) {
+    await act(async () => result.current.switchSession(id));
+    await waitFor(() => expect(result.current.session!.id).toBe(id));
+  }
+
+  it.each([
+    ['an ingest-missing load', undefined],
+    ['a named-round load', 1],
+  ] as const)('drops %s when the project switches mid-read', async (_label, round) => {
+    const fake = pinningImagegen({ 1: roundBatch(1, ['hero-001.jpg']) });
+    const { result, alphaId, betaId } = await alphaAndBeta(fake);
+    const release = fake.holdReads();
+
+    let load!: Promise<string[] | null>;
+    await act(async () => {
+      load = result.current.loadRound(round);
+    });
+    await open(result, betaId);
+    let loaded: string[] | null | undefined;
+    await act(async () => {
+      release();
+      loaded = await load;
+    });
+
+    expect(loaded).toBe(null);
+    expect(result.current.session!.id).toBe(betaId);
+    expect(result.current.session!.tasks).toEqual([]);
+    expect(result.current.error).toBe(null);
+    await open(result, alphaId);
+    expect(result.current.session!.tasks).toEqual([]);
+  });
+
+  it('keeps a decision made on the same project while the read was in flight', async () => {
+    const batches: Record<number, RoundBatch> = { 1: roundBatch(1, ['hero-001.jpg']) };
+    const fake = pinningImagegen(batches);
+    const { result } = await alphaAndBeta(fake);
+    const { taskId, imageIds } = await loadHero(result, 1);
+    batches[2] = roundBatch(2, ['hero-002.jpg']);
+    const release = fake.holdReads();
+
+    let load!: Promise<string[] | null>;
+    await act(async () => {
+      load = result.current.loadRound();
+    });
+    await act(async () => result.current.setImageDecision(taskId, imageIds[0]!, 'kept'));
+    await act(async () => {
+      release();
+      await load;
+    });
+
+    const task = result.current.session!.tasks.find((t) => t.id === taskId)!;
+    expect(task.iterations).toHaveLength(2);
+    expect(task.iterations[0]!.images[0]!.decision).toBe('kept');
+  });
+
+  it('ingests a round once when two loads overlap', async () => {
+    const fake = pinningImagegen({ 1: roundBatch(1, ['hero-001.jpg']) });
+    const { result } = await alphaAndBeta(fake);
+    const release = fake.holdReads();
+
+    let first!: Promise<string[] | null>;
+    let second!: Promise<string[] | null>;
+    await act(async () => {
+      first = result.current.loadRound();
+      second = result.current.loadRound();
+    });
+    let outcomes: Array<string[] | null> = [];
+    await act(async () => {
+      release();
+      outcomes = await Promise.all([first, second]);
+    });
+
+    const heroes = result.current.session!.tasks.filter((t) => t.name === 'Hero');
+    expect(heroes).toHaveLength(1);
+    // The second fold found r1 already held and left the first one's task alone.
+    expect(outcomes).toEqual([[heroes[0]!.id], []]);
   });
 });
 
