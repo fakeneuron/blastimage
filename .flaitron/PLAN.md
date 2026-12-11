@@ -21,6 +21,7 @@ See [.flaitron/core/SPEC.md](core/SPEC.md) for the canonical workflow contract.
 - [ ] **BI-097** [light]🔧 [unattended] | blob-url-vestiges — drop the no-op `retainDisplayUrl` (`ImagegenApi` member, provider, `NOOP_IMAGEGEN` stub) and `ResolvedImage`'s `blob:`-gated retain effect, unfed since BI-045; rewrite `ResolvedImage`'s header and inline comments (folder handle, provider-revoked blob URLs, LRU eviction) to the route-URL + `blobEpoch` cache-buster model; fix `lib/imageBlob.ts`'s "binds the root once", `lib/imagegenClient.ts`'s "every function returns `Result<T>`", and `e2e/helpers.ts`'s testing-contract pointer to `CLAUDE.md` (now `AGENTS.md` §Stack). Surfaced by audit 2026-12-10 (Findings #7–#9, Medium).
 - [ ] **BI-101** [moderate] | closed-project-approve-rollback — an approve whose promote fails or confirm is cancelled after a project switch stays approved in the closed project; roll it back in the stored session.
 - [ ] **BI-102** [moderate] | closed-project-stored-write-race — closed-project stored writes (`generate`'s switched-away save, BI-101's rollback) and a reopen's load can overwrite each other; serialize per project id or compare-and-set.
+- [ ] **BI-103** [light] | dropped-autoload-guard — a round auto-load dropped by a project switch (BI-098) leaves `Workspace.tsx`'s `autoLoadedForSession` set, so reopening skips the auto-load; reset it on a dropped load.
 
 ## Future Opportunities
 
