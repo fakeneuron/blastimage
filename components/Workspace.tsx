@@ -64,6 +64,12 @@ function WorkspaceInner() {
   const autoLoadedForSession = useRef<string | null>(null);
   const { ready, imagegenLinked, availableRounds, loadRound, session } = ws;
   const sessionId = session?.id ?? null;
+  // The project on screen now, read after the load's await (BI-103). Updated in
+  // an effect, so it is current by the time any awaited continuation runs.
+  const openSessionId = useRef<string | null>(null);
+  useEffect(() => {
+    openSessionId.current = sessionId;
+  }, [sessionId]);
   useEffect(() => {
     if (!ready || !imagegenLinked || sessionId === null) return;
     if (availableRounds.length === 0) return;
@@ -71,6 +77,13 @@ function WorkspaceInner() {
     autoLoadedForSession.current = sessionId;
     void (async () => {
       const loaded = await loadRound();
+      // A switch drops the load (BI-098) by the same id test. If the project
+      // switched to never runs this effect, the guard still names the dropped
+      // project and reopening it would skip its auto-load: re-arm it (BI-103).
+      if (openSessionId.current !== sessionId) {
+        if (autoLoadedForSession.current === sessionId) autoLoadedForSession.current = null;
+        return;
+      }
       if (loaded && loaded.length > 1) setBulkTaskIds(loaded);
     })();
   }, [ready, imagegenLinked, availableRounds.length, loadRound, sessionId]);

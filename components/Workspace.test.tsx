@@ -253,6 +253,63 @@ describe('Workspace auto-load-round effect (BI-026)', () => {
     expect(loadRound).toHaveBeenCalledTimes(2);
   });
 
+  // BI-103: a load dropped by a switch to a project whose effect never runs
+  // (unlinked here) must not leave the guard naming the dropped project.
+  it('fires again on reopen after its load was dropped by a switch (BI-103)', async () => {
+    let resolveLoad: (ids: ID[] | null) => void = () => {};
+    const loadRound = vi
+      .fn<() => Promise<ID[] | null>>()
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveLoad = resolve; }))
+      .mockResolvedValue(['t1']);
+    install({ loadRound });
+
+    const { rerender } = render(<Workspace />);
+    await flush();
+    expect(loadRound).toHaveBeenCalledTimes(1);
+
+    // Switch to an unlinked project: its effect returns early, the guard keeps s1.
+    install({ loadRound, imagegenLinked: false, session: makeSession({ id: 's2', name: 'Other' }) });
+    rerender(<Workspace />);
+    await flush();
+
+    // The in-flight load for s1 resolves as dropped (`loadRound` returns null).
+    resolveLoad(null);
+    await flush();
+
+    install({ loadRound });
+    rerender(<Workspace />);
+    await flush();
+
+    expect(loadRound).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not re-fire when the project is back before its load settles (BI-103)', async () => {
+    let resolveLoad: (ids: ID[] | null) => void = () => {};
+    const loadRound = vi
+      .fn<() => Promise<ID[] | null>>()
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveLoad = resolve; }))
+      .mockResolvedValue(['t1']);
+    install({ loadRound });
+
+    const { rerender } = render(<Workspace />);
+    await flush();
+
+    install({ loadRound, imagegenLinked: false, session: makeSession({ id: 's2', name: 'Other' }) });
+    rerender(<Workspace />);
+    await flush();
+    install({ loadRound });
+    rerender(<Workspace />);
+    await flush();
+
+    // Same project open again when the load settles: not a drop, guard stays.
+    resolveLoad(['t1']);
+    await flush();
+    rerender(<Workspace />);
+    await flush();
+
+    expect(loadRound).toHaveBeenCalledTimes(1);
+  });
+
   it('chip click selects the round view instead of re-ingesting (BI-053.4)', async () => {
     const loadRound = vi.fn(async () => ['t1']);
     const setCurrentRound = vi.fn();

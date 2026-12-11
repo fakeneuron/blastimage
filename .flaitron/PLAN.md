@@ -19,7 +19,6 @@ See [.flaitron/core/SPEC.md](core/SPEC.md) for the canonical workflow contract.
 - [ ] **BI-096** [light]🔧 | imagegen-fs-hygiene — in `lib/imagegenServerFs.ts`: `approvedConflict` tells a confinement refusal from "nothing to replace" by the `'Path escapes'` message prefix and treats every other read failure as no conflict, so BI-032's confirm can be skipped — classify by an `ENOENT` check instead; derive both `mkdir` paths from the resolved target (`dirname(target.value)`) rather than `join(root, …)`; export one round-folder regex from `lib/imagegenUrl.ts` for both `imagegenServerFs.ts` and `terminalRound.ts`. Surfaced by audit 2026-12-10 (Findings #4–#6, Low).
 - [ ] **BI-097** [light]🔧 [unattended] | blob-url-vestiges — drop the no-op `retainDisplayUrl` (`ImagegenApi` member, provider, `NOOP_IMAGEGEN` stub) and `ResolvedImage`'s `blob:`-gated retain effect, unfed since BI-045; rewrite `ResolvedImage`'s header and inline comments (folder handle, provider-revoked blob URLs, LRU eviction) to the route-URL + `blobEpoch` cache-buster model; fix `lib/imageBlob.ts`'s "binds the root once", `lib/imagegenClient.ts`'s "every function returns `Result<T>`", and `e2e/helpers.ts`'s testing-contract pointer to `CLAUDE.md` (now `AGENTS.md` §Stack). Surfaced by audit 2026-12-10 (Findings #7–#9, Medium).
 - [ ] **BI-102** [moderate] | closed-project-stored-write-race — closed-project stored writes (`generate`'s switched-away save, BI-101's rollback) and a reopen's load can overwrite each other; serialize per project id or compare-and-set.
-- [ ] **BI-103** [light] | dropped-autoload-guard — a round auto-load dropped by a project switch (BI-098) leaves `Workspace.tsx`'s `autoLoadedForSession` set, so reopening skips the auto-load; reset it on a dropped load.
 - [ ] **BI-104** [light] | realpath-pin-mismatch — a bound project whose folder resolves to a different realpath refuses every imagegen write: `pinImagegenRoot` compares strings exactly; rebind to `/link`'s canonical root.
 - [ ] **BI-108** [moderate] | load-banner-never-clears — after BI-106 a successful `loadRound` never clears a stale load banner, and the named-round commit still wipes a kept failure (BI-100); clear only `loadRound`'s own message, add tests.
 - [ ] **BI-109** [light] | autoload-guard-failed-load — `Workspace.tsx`'s auto-load guard stays set after a failed same-project load (null or rejection), and s1 → linked s2 → s1 starts a second load while the first is pending; key the guard on a load token.
@@ -30,6 +29,7 @@ See [.flaitron/core/SPEC.md](core/SPEC.md) for the canonical workflow contract.
 
 ## Completed
 
+- [x] **BI-103** [light] | dropped-autoload-guard — Completed 2026-12-11.
 - [x] **BI-107** [light] | next-round-stale-session — Completed 2026-12-11.
 - [x] **BI-106** [light] | reopen-autoload-clears-kept — Completed 2026-12-11.
 - [x] **BI-105** [light] | switch-banner-bleed — Completed 2026-12-10.
