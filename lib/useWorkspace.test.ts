@@ -749,6 +749,8 @@ describe('approve collision guard (BI-032)', () => {
     expect(asked).toHaveLength(1);
     // Names the round the resident file came from, recovered from session state.
     expect(asked[0]).toContain('round 1');
+    // And the project, since the prompt can open after a switch (BI-100).
+    expect(asked[0]).toContain(`in project “${result.current.session!.name}”`);
     expect(selections).toHaveLength(2);
   });
 
@@ -1436,6 +1438,8 @@ function pinningImagegen(batches: Record<number, RoundBatch>): {
   live: () => string | null;
   writes: Array<{ op: WriteOp; root: string }>;
   hold: (op: WriteOp) => () => void;
+  /** Filenames `approvedConflict` reports as already taken (BI-032). */
+  conflicts: string[];
   /** Makes the next call of `op` fail, after its hold if any. */
   fail: (op: WriteOp) => void;
   /**
@@ -1446,6 +1450,11 @@ function pinningImagegen(batches: Record<number, RoundBatch>): {
   point: (path: string | null) => void;
   /** Holds every `readRound` call until the release — a load's read window (BI-098). */
   holdReads: () => () => void;
+  /**
+   * Holds the next `setLinkedRoot` until the release — a reopen's link-sync
+   * window (BI-100). With `unreadable`, it then rejects the folder.
+   */
+  holdLink: (unreadable?: boolean) => () => void;
 } {
   const base = recordingImagegen(batches);
   const writes: Array<{ op: WriteOp; root: string }> = [];
@@ -1453,6 +1462,7 @@ function pinningImagegen(batches: Record<number, RoundBatch>): {
   const failing = new Set<WriteOp>();
   let live: string | null = null;
   let readGate: Promise<void> | null = null;
+  let linkGate: { gate: Promise<void>; unreadable: boolean } | null = null;
   /** Records the write; `false` when `fail(op)` asked this call to fail. */
   const record = async (op: WriteOp, root: string): Promise<boolean> => {
     const gate = gates.get(op);
@@ -1472,6 +1482,12 @@ function pinningImagegen(batches: Record<number, RoundBatch>): {
       return live !== null;
     },
     setLinkedRoot: async (path) => {
+      const held = linkGate;
+      linkGate = null;
+      if (held) {
+        await held.gate;
+        if (held.unreadable) return { ok: false, error: 'unreadable' };
+      }
       live = path;
       return { ok: true, value: path };
     },
@@ -1479,8 +1495,12 @@ function pinningImagegen(batches: Record<number, RoundBatch>): {
       if (readGate) await readGate;
       return base.api.readRound(round);
     },
-    approvedConflict: async (root) =>
-      outcome(await record('approvedConflict', root), false, 'approvedConflict'),
+    approvedConflict: async (root, _round, keeper) =>
+      outcome(
+        await record('approvedConflict', root),
+        base.conflicts.includes(keeper),
+        'approvedConflict',
+      ),
     promoteApproved: async (root) =>
       outcome(await record('promoteApproved', root), undefined, 'promoteApproved'),
     unpromoteApproved: async (root) =>
@@ -1492,6 +1512,7 @@ function pinningImagegen(batches: Record<number, RoundBatch>): {
     api,
     live: () => live,
     writes,
+    conflicts: base.conflicts,
     hold: (op) => {
       let release!: () => void;
       gates.set(op, new Promise<void>((r) => (release = r)));
@@ -1510,6 +1531,11 @@ function pinningImagegen(batches: Record<number, RoundBatch>): {
         readGate = null;
         release();
       };
+    },
+    holdLink: (unreadable = false) => {
+      let release!: () => void;
+      linkGate = { gate: new Promise<void>((r) => (release = r)), unreadable };
+      return () => release();
     },
   };
 }
@@ -1612,6 +1638,181 @@ describe('disk writes stay in the project that started them (BI-093)', () => {
     await waitFor(() => expect(fake.writes.map((w) => w.op)).toContain('promoteApproved'));
     expect(result.current.session!.id).toBe(betaId);
     expect(result.current.error).toBe(null);
+  });
+});
+
+/**
+ * The other half of BI-093's banner rule: a failure that lands after its
+ * project was closed is not dropped. The write may have stopped halfway, so it
+ * is kept for that project and shown when it is reopened (BI-100).
+ */
+describe('a switched-away write failure waits for its project (BI-100)', () => {
+  const ALPHA = '/Code/alpha/imagegen';
+  const BETA = '/Code/beta/imagegen';
+  type Hook = { current: ReturnType<typeof useWorkspace> };
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  /** Beta linked, then Alpha linked with Hero loaded and open. */
+  async function twoProjects(fake: ReturnType<typeof pinningImagegen>) {
+    const { result } = renderHook(() => useWorkspace(fake.api));
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    await link(result, BETA);
+    const betaId = result.current.session!.id;
+    await act(async () => result.current.createSession('Alpha'));
+    await link(result, ALPHA);
+    const alphaId = result.current.session!.id;
+    const hero = await loadHero(result, 1);
+    return { result, betaId, alphaId, ...hero };
+  }
+
+  async function switchTo(result: Hook, live: () => string | null, id: string, root: string) {
+    await act(async () => result.current.switchSession(id));
+    await waitFor(() => expect(result.current.session!.id).toBe(id));
+    await waitFor(() => expect(live()).toBe(root));
+  }
+
+  function decision(result: Hook, taskId: string, imageId: string) {
+    return result.current.session!.tasks
+      .find((t) => t.id === taskId)
+      ?.iterations[0]!.images.find((img) => img.id === imageId)?.decision;
+  }
+
+  it('shows an approve’s failed promote on reopen, and says the approve still stands', async () => {
+    const fake = pinningImagegen({ 1: roundBatch(1, ['hero-001.jpg']) });
+    const { result, betaId, alphaId, taskId, imageIds } = await twoProjects(fake);
+    const release = fake.hold('approvedConflict');
+    fake.fail('promoteApproved');
+
+    await act(async () => result.current.setImageDecision(taskId, imageIds[0]!, 'approved'));
+    await switchTo(result, fake.live, betaId, BETA);
+    await act(async () => release());
+    await waitFor(() => expect(fake.writes.map((w) => w.op)).toContain('promoteApproved'));
+    expect(result.current.error).toBe(null);
+
+    await switchTo(result, fake.live, alphaId, ALPHA);
+
+    await waitFor(() => expect(result.current.error).toMatch(/promoteApproved failed/));
+    expect(result.current.error).toMatch(/while this project was closed/i);
+    expect(result.current.error).toMatch(/hero-001\.jpg is still marked approved.*approved\/ lacks it/);
+    expect(decision(result, taskId, imageIds[0]!)).toBe('approved');
+
+    // Shown once: once dismissed, the next reopen is clean.
+    await act(async () => result.current.dismissError());
+    await switchTo(result, fake.live, betaId, BETA);
+    await switchTo(result, fake.live, alphaId, ALPHA);
+    expect(result.current.error).toBe(null);
+  });
+
+  it('keeps a delete’s half-done retraction for its project', async () => {
+    const fake = pinningImagegen({ 1: roundBatch(1, ['hero-001.jpg']) });
+    const { result, betaId, alphaId, taskId, imageIds } = await twoProjects(fake);
+    await act(async () => result.current.setImageDecision(taskId, imageIds[0]!, 'approved'));
+    await waitFor(() => expect(fake.writes).toHaveLength(3));
+    const release = fake.hold('unpromoteApproved');
+    fake.fail('writeSelection');
+
+    await act(async () => result.current.deleteTask(taskId, { removeApproved: true }));
+    await switchTo(result, fake.live, betaId, BETA);
+    await act(async () => release());
+    await waitFor(() => expect(fake.writes).toHaveLength(5));
+    expect(result.current.error).toBe(null);
+
+    await switchTo(result, fake.live, alphaId, ALPHA);
+
+    await waitFor(() => expect(result.current.error).toMatch(/writeSelection failed/));
+  });
+
+  it('keeps a next-round request’s failure for its project, and its ack off the other', async () => {
+    const fake = pinningImagegen({ 1: roundBatch(1, ['hero-001.jpg']) });
+    const { result, betaId, alphaId, taskId, imageIds } = await twoProjects(fake);
+    const release = fake.hold('writeSelection');
+    fake.fail('writeSelection');
+
+    let request!: Promise<void>;
+    await act(async () => {
+      request = result.current.requestNextRound(taskId, imageIds[0]!, 'tighter');
+    });
+    await switchTo(result, fake.live, betaId, BETA);
+    await act(async () => {
+      release();
+      await request;
+    });
+    expect(result.current.error).toBe(null);
+    expect(result.current.notice).toBe(null);
+
+    await switchTo(result, fake.live, alphaId, ALPHA);
+
+    await waitFor(() => expect(result.current.error).toMatch(/writeSelection failed/));
+  });
+
+  it('keeps a failure that lands while its project is being reopened', async () => {
+    const fake = pinningImagegen({ 1: roundBatch(1, ['hero-001.jpg']) });
+    const { result, betaId, alphaId, taskId, imageIds } = await twoProjects(fake);
+    const release = fake.hold('approvedConflict');
+    fake.fail('promoteApproved');
+    await act(async () => result.current.setImageDecision(taskId, imageIds[0]!, 'approved'));
+    await switchTo(result, fake.live, betaId, BETA);
+
+    // Reopen Alpha with its folder found unreadable; the promote fails while
+    // the link sync is still in flight.
+    const releaseLink = fake.holdLink(true);
+    await act(async () => result.current.switchSession(alphaId));
+    await waitFor(() => expect(result.current.session!.id).toBe(alphaId));
+    await act(async () => release());
+    await waitFor(() => expect(fake.writes.map((w) => w.op)).toContain('promoteApproved'));
+    await act(async () => releaseLink());
+
+    await waitFor(() => expect(result.current.error).toMatch(/no longer readable/));
+    expect(result.current.error).toMatch(/promoteApproved failed/);
+  });
+
+  it('does not let a later success wipe a kept failure just shown', async () => {
+    const fake = pinningImagegen({ 1: roundBatch(1, ['hero-001.jpg', 'hero-002.jpg']) });
+    const { result, betaId, alphaId, taskId, imageIds } = await twoProjects(fake);
+    // The second image's approve waits at its selection write...
+    const releaseSelection = fake.hold('writeSelection');
+    await act(async () => result.current.setImageDecision(taskId, imageIds[1]!, 'approved'));
+    await waitFor(() => expect(fake.writes).toHaveLength(2));
+    // ...while the first image's approve fails after the switch.
+    const releaseConflict = fake.hold('approvedConflict');
+    fake.fail('promoteApproved');
+    await act(async () => result.current.setImageDecision(taskId, imageIds[0]!, 'approved'));
+    await switchTo(result, fake.live, betaId, BETA);
+    await act(async () => releaseConflict());
+    await waitFor(() => expect(fake.writes).toHaveLength(4));
+
+    await switchTo(result, fake.live, alphaId, ALPHA);
+    await waitFor(() => expect(result.current.error).toMatch(/promoteApproved failed/));
+    await act(async () => releaseSelection());
+    await waitFor(() => expect(fake.writes).toHaveLength(5));
+
+    expect(result.current.error).toMatch(/promoteApproved failed/);
+  });
+
+  it('says a cancelled overwrite left the approve standing when its project was closed', async () => {
+    const asked = stubConfirm(false);
+    const fake = pinningImagegen({ 1: roundBatch(1, ['hero-001.jpg']) });
+    const { result, betaId, alphaId, taskId, imageIds } = await twoProjects(fake);
+    fake.conflicts.push('hero-001.jpg');
+    const release = fake.hold('approvedConflict');
+
+    await act(async () => result.current.setImageDecision(taskId, imageIds[0]!, 'approved'));
+    await switchTo(result, fake.live, betaId, BETA);
+    await act(async () => release());
+    await waitFor(() => expect(asked).toHaveLength(1));
+    expect(asked[0]).toContain('in project “Alpha”');
+    expect(result.current.error).toBe(null);
+
+    await switchTo(result, fake.live, alphaId, ALPHA);
+
+    await waitFor(() =>
+      expect(result.current.error).toMatch(/cancelled; hero-001\.jpg is still marked approved/),
+    );
+    expect(decision(result, taskId, imageIds[0]!)).toBe('approved');
+    expect(fake.writes.map((w) => w.op)).toEqual(['approvedConflict']);
   });
 });
 

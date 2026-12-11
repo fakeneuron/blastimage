@@ -166,11 +166,16 @@ function confirmSlugBreak(
  * and its round can no longer be named. Proceeds without asking where
  * `window.confirm` is unavailable (SSR), mirroring {@link confirmSlugBreak}.
  */
-function confirmApprovedOverwrite(keeperFilename: string, priorRound: number | null): boolean {
+function confirmApprovedOverwrite(
+  projectName: string,
+  keeperFilename: string,
+  priorRound: number | null,
+): boolean {
   if (typeof window === 'undefined' || typeof window.confirm !== 'function') return true;
   const origin = priorRound === null ? 'promoted earlier' : `promoted from round ${priorRound}`;
+  // Named because the prompt can open after a switch, over another project (BI-100).
   return window.confirm(
-    `Approve “${keeperFilename}”?\n\n` +
+    `Approve “${keeperFilename}” in project “${projectName}”?\n\n` +
       `imagegen/approved/${keeperFilename} already holds a different image ` +
       `(${origin}). approved/ is keyed by filename, so approving this one ` +
       `replaces it — the approved copy is not recoverable from the frontend ` +
@@ -427,6 +432,14 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
   const sessionRef = useRef<Session | null>(null);
   sessionRef.current = session;
 
+  // Failures of pinned writes that finished after their project was closed,
+  // by project id, until it is reopened (BI-100; see bannerFor).
+  const pendingErrorsRef = useRef(new Map<ID, string>());
+  // The project `switchSession` is reopening, until its pending failure is
+  // shown: the link sync can clear or replace the banner, so a failure landing
+  // in that window is kept too, not shown and lost (BI-100).
+  const reopeningRef = useRef<ID | null>(null);
+
   // True while the Folder export's download fallback is still clicking (BI-088).
   const bundleDownloadingRef = useRef(false);
   // The same fact as render state, so the Folder button can show it (BI-089).
@@ -610,11 +623,21 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
         return;
       }
       await persistence.setActiveSessionId(id);
+      reopeningRef.current = id;
       sessionRef.current = loaded.session;
       setSession(loaded.session);
       setActiveTaskId(loaded.session.tasks[0]?.id ?? null);
       const adopted = await syncImagegenLink(loaded.session);
       if (adopted) commit(adopted);
+      // After the link sync, which can set its own error and whose commit clears
+      // the banner (BI-100). Only if this project is still the open one.
+      if (reopeningRef.current !== id) return;
+      reopeningRef.current = null;
+      const pending = pendingErrorsRef.current.get(id);
+      if (pending && sessionRef.current?.id === id) {
+        pendingErrorsRef.current.delete(id);
+        setError((shown) => (shown ? `${shown} ${pending}` : pending));
+      }
     })();
   }
 
@@ -703,10 +726,27 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
    * Banner updates for an operation on `project`. A pinned operation can finish
    * after the operator has switched away (BI-093); its outcome belongs to the
    * project it ran for, not the one now on screen (the BI-089 rule).
+   *
+   * A failure for a project that is no longer open is kept in
+   * `pendingErrorsRef` and shown when that project is reopened (BI-100): the
+   * write may have stopped halfway, and dropping it left `approved/` or
+   * `selection.json` half-written with no word. A later success does not clear
+   * it — a stale message is cheaper than a lost one. Memory only: a reload loses it.
+   *
+   * Only failures are reported. A success has nothing to say, and clearing the
+   * banner on one erased whatever another operation had put there, a just-shown
+   * kept failure included; the commit that started the operation already
+   * cleared the banner.
    */
-  function bannerFor(project: Session): (message: string | null) => void {
+  function bannerFor(project: Session): (message: string) => void {
     return (message) => {
-      if (sessionRef.current?.id === project.id) setError(message);
+      if (sessionRef.current?.id === project.id && reopeningRef.current !== project.id) {
+        setError(message);
+        return;
+      }
+      const kept = pendingErrorsRef.current.get(project.id);
+      const line = `While this project was closed, a folder write failed: ${message}`;
+      pendingErrorsRef.current.set(project.id, kept ? `${kept} ${line}` : line);
     };
   }
 
@@ -789,7 +829,6 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
         return;
       }
     }
-    report(null);
   }
 
   function setTaskPrompt(taskId: ID, basePrompt: string): void {
@@ -940,14 +979,21 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
     const keeper = roundImageFilenameFromUrl(hit.image.url);
     if (round === null || !keeper) return;
 
-    const rollbackDecision = (): void => {
+    /**
+     * `false` when the project was closed in the meantime: the rollback cannot
+     * reach it, so the approve stands there and the caller has to say so (BI-100).
+     */
+    const rollbackDecision = (): boolean => {
       const current = sessionRef.current;
+      if (current?.id !== session.id) return false;
       // Only undo this approve: a decision the user changed while the disk
       // calls were in flight is theirs to keep.
-      if (current && findGeneratedImage(current, taskId, imageId)?.image.decision === 'approved') {
+      if (findGeneratedImage(current, taskId, imageId)?.image.decision === 'approved') {
         commit(setImageDecisionOn(current, taskId, imageId, previous ?? 'undecided'));
       }
+      return true;
     };
+    const stillApproved = `${keeper} is still marked approved in the project`;
 
     if (!root) {
       // Without a live folder the approve stands in the project only, as it
@@ -975,8 +1021,10 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
           .filter((a) => a.imageId !== imageId && roundImageFilenameFromUrl(a.url) === keeper)
           .map((a) => roundNumberFromImageUrl(a.url))
           .find((r): r is number => r !== null) ?? null;
-      if (!confirmApprovedOverwrite(keeper, priorRound)) {
-        rollbackDecision();
+      if (!confirmApprovedOverwrite(session.name, keeper, priorRound)) {
+        if (!rollbackDecision()) {
+          report(`Replacing approved/${keeper} was cancelled; ${stillApproved}, but approved/ was not changed.`);
+        }
         return;
       }
     }
@@ -986,8 +1034,11 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
     const promote = await imagegen.promoteApproved(root, round, keeper);
     if (!promote.ok) {
       // Roll back before surfacing: commit() clears the error banner.
-      rollbackDecision();
-      report(promote.error);
+      report(
+        rollbackDecision()
+          ? promote.error
+          : `${promote.error} ${stillApproved}, but approved/ lacks it.`,
+      );
       return;
     }
     const sel = await imagegen.writeSelection(
@@ -996,7 +1047,7 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
       [buildApproveSelectionTask(slug, keeper)],
       selectedAt,
     );
-    report(sel.ok ? null : sel.error);
+    if (!sel.ok) report(sel.error);
   }
 
   /**
@@ -1047,10 +1098,7 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
     const slugStillApproved = remaining.some(
       (a) => a.taskId === taskId && roundNumberFromImageUrl(a.url) === round,
     );
-    if (slugStillApproved) {
-      report(null);
-      return;
-    }
+    if (slugStillApproved) return;
     const slug = slugify(hit.task.name);
     const sel = await imagegen.writeSelection(
       root,
@@ -1058,7 +1106,7 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
       [buildSkipSelectionTask(slug)],
       new Date().toISOString(),
     );
-    report(sel.ok ? null : sel.error);
+    if (!sel.ok) report(sel.error);
   }
 
   function setImageDecision(taskId: ID, imageId: ID, decision: ReviewDecision): void {
@@ -1126,14 +1174,17 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
     const isClip = mediaKindFromPath(keeper) === 'video';
     const base = isClip ? hit.image.prompt : hit.task.basePrompt;
     const entry = buildIterateSelectionTask(slug, keeper, base, trimmed);
+    // Cleared at the start, as a commit clears it for the other writes, so the
+    // outcome never erases a failure that lands meanwhile (BI-100).
+    setError(null);
     const result = await imagegen.writeSelection(root, round, [entry], new Date().toISOString());
-    // The ack belongs to the project that asked (BI-093).
-    if (sessionRef.current?.id !== project.id) return;
+    // The ack belongs to the project that asked (BI-093); a failure is kept
+    // for it if it was closed meanwhile (BI-100).
+    const open = sessionRef.current?.id === project.id;
     if (!result.ok) {
-      setNotice(null);
-      setError(result.error);
-    } else {
-      setError(null);
+      if (open) setNotice(null);
+      bannerFor(project)(result.error);
+    } else if (open) {
       // A clip round re-animates its source still; /blast-iterate refuses it (BI-078.4).
       const skill = isClip ? '/blast-animate' : '/blast-iterate';
       setNotice(`Saved rounds/r${round}/selection.json. Next: run ${skill}, then ↻ Refresh rounds.`);
