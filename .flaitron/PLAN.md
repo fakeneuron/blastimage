@@ -22,6 +22,7 @@ See [.flaitron/core/SPEC.md](core/SPEC.md) for the canonical workflow contract.
 - [ ] **BI-103** [light] | dropped-autoload-guard — a round auto-load dropped by a project switch (BI-098) leaves `Workspace.tsx`'s `autoLoadedForSession` set, so reopening skips the auto-load; reset it on a dropped load.
 - [ ] **BI-104** [light] | realpath-pin-mismatch — a bound project whose folder resolves to a different realpath refuses every imagegen write: `pinImagegenRoot` compares strings exactly; rebind to `/link`'s canonical root.
 - [ ] **BI-108** [moderate] | load-banner-never-clears — after BI-106 a successful `loadRound` never clears a stale load banner, and the named-round commit still wipes a kept failure (BI-100); clear only `loadRound`'s own message, add tests.
+- [ ] **BI-109** [light] | autoload-guard-failed-load — `Workspace.tsx`'s auto-load guard stays set after a failed same-project load (null or rejection), and s1 → linked s2 → s1 starts a second load while the first is pending; key the guard on a load token.
 
 ## Future Opportunities
 
