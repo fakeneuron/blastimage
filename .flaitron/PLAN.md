@@ -19,7 +19,6 @@ See [.flaitron/core/SPEC.md](core/SPEC.md) for the canonical workflow contract.
 - [ ] **BI-096** [light]🔧 | imagegen-fs-hygiene — in `lib/imagegenServerFs.ts`: `approvedConflict` tells a confinement refusal from "nothing to replace" by the `'Path escapes'` message prefix and treats every other read failure as no conflict, so BI-032's confirm can be skipped — classify by an `ENOENT` check instead; derive both `mkdir` paths from the resolved target (`dirname(target.value)`) rather than `join(root, …)`; export one round-folder regex from `lib/imagegenUrl.ts` for both `imagegenServerFs.ts` and `terminalRound.ts`. Surfaced by audit 2026-12-10 (Findings #4–#6, Low).
 - [ ] **BI-102** [moderate] | closed-project-stored-write-race — closed-project stored writes (`generate`'s switched-away save, BI-101's rollback) and a reopen's load can overwrite each other; serialize per project id or compare-and-set.
 - [ ] **BI-104** [light] | realpath-pin-mismatch — a bound project whose folder resolves to a different realpath refuses every imagegen write: `pinImagegenRoot` compares strings exactly; rebind to `/link`'s canonical root.
-- [ ] **BI-108** [moderate] | load-banner-never-clears — after BI-106 a successful `loadRound` never clears a stale load banner, and the named-round commit still wipes a kept failure (BI-100); clear only `loadRound`'s own message, add tests.
 - [ ] **BI-110** [light] | remote-blob-soft-404 — `resolveImageBlob` still exports a remote URL that answers 200 with an HTML "link expired" page; reject non-`image/*`/`video/*` blob types after checking what Grok's CDN returns.
 - [ ] **BI-112** [moderate] | unbound-pin-stale-root — `pinImagegenRoot` returns render-captured `imagegen.root` unchecked for an unbound project; a stale closure after `createSession` could write into the previous project's repo.
 
@@ -29,6 +28,7 @@ See [.flaitron/core/SPEC.md](core/SPEC.md) for the canonical workflow contract.
 
 ## Completed
 
+- [x] **BI-108** [moderate] | load-banner-never-clears — Completed 2026-12-11.
 - [x] **BI-109** [light] | autoload-guard-failed-load — Completed 2026-12-11.
 - [x] **BI-097** [light] | blob-url-vestiges — Completed 2026-12-11.
 - [x] **BI-095** [light] | remote-blob-status — Completed 2026-12-11.

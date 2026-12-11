@@ -239,6 +239,20 @@ function folderNotLiveMessage(project: Session, consequence: string): string {
 }
 
 /**
+ * `banner` with `message` taken out (BI-108), or `null` once nothing is left.
+ * Banner messages are joined with a space (BI-100's kept failures), so only
+ * the spaces at the cut are trimmed; a banner without `message` comes back as is.
+ */
+function withoutMessage(banner: string | null, message: string | null): string | null {
+  if (!banner || !message) return banner;
+  const at = banner.indexOf(message);
+  if (at < 0) return banner;
+  const before = banner.slice(0, at).trimEnd();
+  const after = banner.slice(at + message.length).trimStart();
+  return [before, after].filter(Boolean).join(' ') || null;
+}
+
+/**
  * What linking a folder did (BI-047). `owned` is the one case the operator has
  * to resolve: the folder belongs to another project, so nothing was linked and
  * nothing was ingested — the picker names the owner and offers to switch to it.
@@ -453,6 +467,9 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
   const pendingRollbacksRef = useRef(
     new Map<ID, { taskId: ID; imageId: ID; previous: ReviewDecision | undefined }[]>(),
   );
+  // The load message last put on the banner and the project it was for, so the
+  // next load replaces or clears only that (BI-108; see reportLoad).
+  const loadMessageRef = useRef<{ project: ID; message: string } | null>(null);
 
   // True while the Folder export's download fallback is still clicking (BI-088).
   const bundleDownloadingRef = useRef(false);
@@ -1265,20 +1282,22 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
     const hit = findGeneratedImage(project, taskId, imageId);
     if (!hit) return;
     const root = pinImagegenRoot(project); // pinned like the approve path (BI-093)
+    // The link-first and load-first prompts are load messages: the load that
+    // answers them takes them back (BI-108).
     if (!root) {
       setNotice(null);
-      setError(
-        project.imagegenRoot
-          ? folderNotLiveMessage(project, 'the next-round request was not saved.')
-          : UNLINKED_FOLDER_MESSAGE,
-      );
+      if (project.imagegenRoot) {
+        setError(folderNotLiveMessage(project, 'the next-round request was not saved.'));
+      } else {
+        reportLoad(project.id, UNLINKED_FOLDER_MESSAGE);
+      }
       return;
     }
     const round = roundNumberFromImageUrl(hit.image.url) ?? project.currentRound ?? null;
     const keeper = roundImageFilenameFromUrl(hit.image.url);
     if (round === null || !keeper) {
       setNotice(null);
-      setError('This image is not from a terminal round — load a round from imagegen first.');
+      reportLoad(project.id, 'This image is not from a terminal round — load a round from imagegen first.');
       return;
     }
     const trimmed = nextPrompt.trim();
@@ -1476,11 +1495,30 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
    * made while the reads were in flight survives the load's commit (the BI-094
    * rule, carried across an await).
    */
+  /**
+   * Puts a load's outcome for `project` on the banner (BI-108): a failure, or
+   * a load prompt (link or load first), or `null` for a success. Either way
+   * only the load message last shown for this project is replaced, so a kept
+   * failure (BI-100) or another operation's banner stays: a failure is
+   * appended to them, and a success takes back only the stale load message.
+   */
+  function reportLoad(project: ID, message: string | null): void {
+    const last = loadMessageRef.current;
+    const own = last?.project === project ? last.message : null;
+    loadMessageRef.current = message === null ? null : { project, message };
+    if (own === null && message === null) return;
+    setError((shown) => {
+      const rest = withoutMessage(shown, own);
+      if (message === null) return rest;
+      return rest ? `${rest} ${message}` : message;
+    });
+  }
+
   async function loadRound(round?: number): Promise<ID[] | null> {
     const project = sessionRef.current;
     if (!project) return null;
     if (!imagegen.linked) {
-      setError(UNLINKED_FOLDER_MESSAGE);
+      reportLoad(project.id, UNLINKED_FOLDER_MESSAGE);
       return null;
     }
     const stillOpen = () => sessionRef.current?.id === project.id;
@@ -1488,11 +1526,12 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
       const parsed = await imagegen.readRound(round);
       if (!stillOpen()) return null;
       if (!parsed.ok) {
-        setError(parsed.error);
+        reportLoad(project.id, parsed.error);
         return null;
       }
       const result = ingestOne(sessionRef.current!, parsed.value);
-      commit(setCurrentRoundOn(result.session, parsed.value.round));
+      commit(setCurrentRoundOn(result.session, parsed.value.round), { keepBanner: true });
+      reportLoad(project.id, null);
       if (result.ids[0]) setActiveTaskId(result.ids[0]);
       return result.ids;
     }
@@ -1502,7 +1541,7 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
     setRoundSummaries(summaries);
     const rounds = summaries.map((s) => s.round);
     if (!rounds.length) {
-      setError('No rounds found under imagegen/rounds/ — run /blast-generate in a terminal session first.');
+      reportLoad(project.id, 'No rounds found under imagegen/rounds/ — run /blast-generate in a terminal session first.');
       return null;
     }
 
@@ -1537,14 +1576,12 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
     }
     const latest = rounds[rounds.length - 1]!;
     if (next.currentRound == null) next = setCurrentRoundOn(next, latest);
-    // A load only reports failures (the bannerFor rule, BI-106): the reopen's
-    // auto-load runs right after switchSession shows a kept failure, and neither
-    // its commit nor its success may wipe it.
+    // The reopen's auto-load runs right after switchSession shows a kept
+    // failure, so its commit keeps the banner and its outcome touches only its
+    // own message (BI-106, BI-108).
     if (next !== latestSession) commit(next, { keepBanner: true });
-    if (failure !== null) {
-      setError(failure);
-      return null;
-    }
+    reportLoad(project.id, failure);
+    if (failure !== null) return null;
     if (ingestedAny && lastIds[0]) setActiveTaskId(lastIds[0]);
     return ingestedAny ? lastIds : [];
   }

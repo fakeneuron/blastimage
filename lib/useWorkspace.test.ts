@@ -24,7 +24,7 @@ import type { RoundSelectionTask } from './roundSelection';
 import { persistence } from './persistence';
 import { loadSession } from './storage';
 import { newRefImage } from './workspace';
-import { SCHEMA_VERSION, type Session } from './types';
+import { SCHEMA_VERSION, UNLINKED_FOLDER_MESSAGE, type Session } from './types';
 import type { LinkOutcome } from './useWorkspace';
 
 /** Installs a provider gated on a promise; `release()` lets the batch resolve. */
@@ -1818,6 +1818,52 @@ describe('a switched-away write failure waits for its project (BI-100)', () => {
     },
   );
 
+  /** Alpha reopened with its kept `writeSelection` failure on the banner. */
+  async function reopenedWithKeptFailure(batches: Record<number, RoundBatch>) {
+    const fake = pinningImagegen(batches);
+    const { result, betaId, alphaId, taskId, imageIds } = await twoProjects(fake);
+    const release = fake.hold('writeSelection');
+    fake.fail('writeSelection');
+    let request!: Promise<void>;
+    await act(async () => {
+      request = result.current.requestNextRound(taskId, imageIds[0]!, 'tighter');
+    });
+    await switchTo(result, fake.live, betaId, BETA);
+    await act(async () => {
+      release();
+      await request;
+    });
+    await switchTo(result, fake.live, alphaId, ALPHA);
+    await waitFor(() => expect(result.current.error).toMatch(/writeSelection failed/));
+    return result;
+  }
+
+  it('keeps a reopened project’s kept failure through a named-round load (BI-108)', async () => {
+    const batches: Record<number, RoundBatch> = { 1: roundBatch(1, ['hero-001.jpg']) };
+    const result = await reopenedWithKeptFailure(batches);
+    batches[2] = roundBatch(2, ['hero-002.jpg']);
+
+    await act(async () => {
+      await result.current.loadRound(2);
+    });
+
+    expect(result.current.currentRound).toBe(2);
+    expect(result.current.error).toMatch(/writeSelection failed/);
+  });
+
+  it('keeps a reopened project’s kept failure when the auto-load fails (BI-108)', async () => {
+    const batches: Record<number, RoundBatch> = { 1: roundBatch(1, ['hero-001.jpg']) };
+    const result = await reopenedWithKeptFailure(batches);
+    delete batches[1];
+
+    await act(async () => {
+      await result.current.loadRound();
+    });
+
+    expect(result.current.error).toMatch(/writeSelection failed/);
+    expect(result.current.error).toMatch(/No rounds found/);
+  });
+
   it('keeps a failure that lands while the switch away is still loading (BI-105)', async () => {
     const fake = pinningImagegen({ 1: roundBatch(1, ['hero-001.jpg']) });
     const { result, betaId, alphaId, taskId, imageIds } = await twoProjects(fake);
@@ -2416,6 +2462,127 @@ describe('loadRound no-arg ingests missing rounds only (BI-053.3)', () => {
     await act(async () => result.current.setCurrentRound(1));
     expect(result.current.currentRound).toBe(1);
     expect(result.current.session!.tasks[0]!.iterations[0]!.images[0]!.id).toBe(imageId);
+  });
+});
+
+/**
+ * A load reports its failures and takes them back when it succeeds, without
+ * touching what anything else put on the banner (BI-108).
+ */
+describe('loadRound clears only its own banner message (BI-108)', () => {
+  const NO_ROUNDS = /No rounds found/;
+
+  async function mounted(batches: Record<number, RoundBatch>) {
+    const fake = recordingImagegen(batches);
+    const { result } = renderHook(() => useWorkspace(fake.api));
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    return { result, api: fake.api };
+  }
+
+  it.each([
+    ['an ingest-missing load', undefined],
+    ['a named-round load', 1],
+  ] as const)('clears a stale “no rounds” banner on %s that succeeds', async (_label, round) => {
+    const batches: Record<number, RoundBatch> = {};
+    const { result } = await mounted(batches);
+    await act(async () => {
+      await result.current.loadRound();
+    });
+    expect(result.current.error).toMatch(NO_ROUNDS);
+
+    batches[1] = roundBatch(1, ['hero-001.jpg']);
+    await act(async () => {
+      await result.current.loadRound(round);
+    });
+
+    expect(result.current.error).toBe(null);
+  });
+
+  it('clears a failed round read once the read succeeds', async () => {
+    const { result, api } = await mounted({ 1: roundBatch(1, ['hero-001.jpg']) });
+    const read = api.readRound;
+    api.readRound = async () => ({ ok: false, error: 'round.json is unreadable' });
+    await act(async () => {
+      await result.current.loadRound();
+    });
+    expect(result.current.error).toBe('round.json is unreadable');
+
+    api.readRound = read;
+    await act(async () => {
+      await result.current.loadRound();
+    });
+
+    expect(result.current.error).toBe(null);
+  });
+
+  it('clears the unlinked-folder banner once a linked load succeeds', async () => {
+    const { api } = recordingImagegen({ 1: roundBatch(1, ['hero-001.jpg']) });
+    const unlinked: ImagegenApi = { ...api, root: null, linked: false };
+    const { result, rerender } = renderHook(({ a }: { a: ImagegenApi }) => useWorkspace(a), {
+      initialProps: { a: unlinked },
+    });
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    await act(async () => {
+      await result.current.loadRound();
+    });
+    expect(result.current.error).toBe(UNLINKED_FOLDER_MESSAGE);
+
+    await act(async () => {
+      rerender({ a: api });
+    });
+    await act(async () => {
+      await result.current.loadRound();
+    });
+
+    expect(result.current.error).toBe(null);
+  });
+
+  it('takes back a next-round request’s link-first prompt once a load succeeds', async () => {
+    const { api } = recordingImagegen({ 1: roundBatch(1, ['hero-001.jpg']) });
+    const unlinked: ImagegenApi = { ...api, root: null, linked: false };
+    const { result, rerender } = renderHook(({ a }: { a: ImagegenApi }) => useWorkspace(a), {
+      initialProps: { a: api },
+    });
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    const { taskId, imageIds } = await loadHero(result, 1);
+    await act(async () => {
+      rerender({ a: unlinked });
+    });
+    await act(async () => result.current.requestNextRound(taskId, imageIds[0]!, 'tighter'));
+    expect(result.current.error).toBe(UNLINKED_FOLDER_MESSAGE);
+
+    await act(async () => {
+      rerender({ a: api });
+    });
+    await loadHero(result, 1);
+
+    expect(result.current.error).toBe(null);
+  });
+
+  it('leaves another operation’s banner when it fails and when it succeeds', async () => {
+    const batches: Record<number, RoundBatch> = {};
+    const { result } = await mounted(batches);
+    await act(async () => result.current.importTasks('not json'));
+    const other = result.current.error!;
+    expect(other).not.toBe(null);
+
+    await act(async () => {
+      await result.current.loadRound();
+    });
+    expect(result.current.error).toContain(other);
+    expect(result.current.error).toMatch(NO_ROUNDS);
+
+    // A repeat failure replaces its own message instead of stacking it.
+    await act(async () => {
+      await result.current.loadRound();
+    });
+    expect(result.current.error!.match(/No rounds found/g)).toHaveLength(1);
+
+    batches[1] = roundBatch(1, ['hero-001.jpg']);
+    await act(async () => {
+      await result.current.loadRound();
+    });
+    expect(result.current.error).toBe(other);
   });
 });
 
