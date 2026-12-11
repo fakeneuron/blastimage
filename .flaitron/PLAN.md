@@ -21,7 +21,6 @@ See [.flaitron/core/SPEC.md](core/SPEC.md) for the canonical workflow contract.
 - [ ] **BI-102** [moderate] | closed-project-stored-write-race — closed-project stored writes (`generate`'s switched-away save, BI-101's rollback) and a reopen's load can overwrite each other; serialize per project id or compare-and-set.
 - [ ] **BI-103** [light] | dropped-autoload-guard — a round auto-load dropped by a project switch (BI-098) leaves `Workspace.tsx`'s `autoLoadedForSession` set, so reopening skips the auto-load; reset it on a dropped load.
 - [ ] **BI-104** [light] | realpath-pin-mismatch — a bound project whose folder resolves to a different realpath refuses every imagegen write: `pinImagegenRoot` compares strings exactly; rebind to `/link`'s canonical root.
-- [ ] **BI-107** [light] | next-round-stale-session — `requestNextRound` pins the render-captured `session`, not `sessionRef.current` (BI-094 rule), so a held callback can write an unbound project's iterate into the live folder; read the ref.
 - [ ] **BI-108** [moderate] | load-banner-never-clears — after BI-106 a successful `loadRound` never clears a stale load banner, and the named-round commit still wipes a kept failure (BI-100); clear only `loadRound`'s own message, add tests.
 
 ## Future Opportunities
@@ -30,6 +29,7 @@ See [.flaitron/core/SPEC.md](core/SPEC.md) for the canonical workflow contract.
 
 ## Completed
 
+- [x] **BI-107** [light] | next-round-stale-session — Completed 2026-12-11.
 - [x] **BI-106** [light] | reopen-autoload-clears-kept — Completed 2026-12-11.
 - [x] **BI-105** [light] | switch-banner-bleed — Completed 2026-12-10.
 - [x] **BI-099** [light] | ref-upload-switch-leak — Completed 2026-12-10.

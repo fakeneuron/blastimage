@@ -1257,8 +1257,14 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
   }
 
   async function requestNextRound(taskId: ID, imageId: ID, nextPrompt: string): Promise<void> {
-    if (!session) return;
-    const project = session;
+    // The latest session, not the render-captured one: a callback held across a
+    // switch would otherwise pin the previous project (BI-094, BI-107).
+    const project = sessionRef.current;
+    if (!project) return;
+    // Before the pin: a request for an image this project does not hold has no
+    // business putting a folder error on its banner.
+    const hit = findGeneratedImage(project, taskId, imageId);
+    if (!hit) return;
     const root = pinImagegenRoot(project); // pinned like the approve path (BI-093)
     if (!root) {
       setNotice(null);
@@ -1269,9 +1275,7 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
       );
       return;
     }
-    const hit = findGeneratedImage(session, taskId, imageId);
-    if (!hit) return;
-    const round = roundNumberFromImageUrl(hit.image.url) ?? session.currentRound ?? null;
+    const round = roundNumberFromImageUrl(hit.image.url) ?? project.currentRound ?? null;
     const keeper = roundImageFilenameFromUrl(hit.image.url);
     if (round === null || !keeper) {
       setNotice(null);

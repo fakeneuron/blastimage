@@ -2614,4 +2614,45 @@ describe('captured mutators build on the latest session (BI-094)', () => {
     await waitFor(() => expect(promoted).toEqual(['hero-001.jpg']));
     await waitFor(() => expect(selections).toHaveLength(1));
   });
+
+  it('writes a next-round request made through a callback captured before the round loaded (BI-107)', async () => {
+    const { api, selections } = recordingImagegen({ 1: roundBatch(1, ['hero-001.jpg']) });
+    const { result } = renderHook(() => useWorkspace(api));
+    await waitFor(() => expect(result.current.ready).toBe(true));
+
+    // Captured from a render whose session has no Hero task yet.
+    const requestNextRound = result.current.requestNextRound;
+    const { taskId, imageIds } = await loadHero(result, 1);
+
+    await act(async () => requestNextRound(taskId, imageIds[0]!, 'tighter'));
+
+    // pre-fix: the request searched the captured session, found no image, and wrote nothing.
+    expect(selections).toHaveLength(1);
+  });
+
+  it.each([
+    ['its folder is live', true],
+    ['its folder is not live', false],
+  ] as const)('leaves the open project untouched by a request held from another project when %s (BI-107)', async (_label, betaLive) => {
+    const fake = pinningImagegen({ 1: roundBatch(1, ['hero-001.jpg']) });
+    const { result } = renderHook(() => useWorkspace(fake.api));
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    // Alpha is unbound, so `pinImagegenRoot` hands back whatever link is live.
+    fake.point('/Code/alpha/imagegen');
+    const { taskId, imageIds } = await loadHero(result, 1);
+    const requestNextRound = result.current.requestNextRound;
+
+    // The feedback modal's submit is held while the operator opens Beta, bound to its own folder.
+    await act(async () => result.current.createSession('Beta'));
+    await link(result, '/Code/beta/imagegen');
+    // Beta's folder lagging behind it: the pin would refuse, if it were reached.
+    if (!betaLive) fake.point(null);
+    await act(async () => requestNextRound(taskId, imageIds[0]!, 'tighter'));
+
+    // pre-fix: Alpha's iterate entry landed in Beta's selection.json (folder live),
+    // or Beta's banner carried a folder error for a request it never made (not live).
+    expect(fake.writes).toEqual([]);
+    expect(result.current.error).toBe(null);
+    expect(result.current.notice).toBe(null);
+  });
 });
