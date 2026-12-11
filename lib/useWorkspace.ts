@@ -66,6 +66,7 @@ import {
   type SessionMeta,
 } from './storage';
 import { persistence } from './persistence';
+import { createKeyedQueue } from './storedQueue';
 import {
   addRefImage as addRefImageTo,
   addTask as addTaskTo,
@@ -465,12 +466,22 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
   // await can tell that a newer link has started and the link is no longer its
   // to change (BI-104; the provider's own count stays private to it).
   const linkCallsRef = useRef(0);
-  // Approve rollbacks saved into a closed project's stored copy, by project id,
-  // until it is reopened (BI-101). A reopen that read storage before the save
-  // would otherwise open the stale, still-approved copy and save it back.
-  const pendingRollbacksRef = useRef(
-    new Map<ID, { taskId: ID; imageId: ID; previous: ReviewDecision | undefined }[]>(),
-  );
+  // Runs every operation on a project's stored copy one at a time, by project id
+  // (BI-102): saves, a closed project's load→save, and a reopen's load-and-open.
+  // Unordered, a closed-project write could save over another's, a reopen could
+  // open a copy a later write was about to replace and save it back, and a
+  // rollback could load before the approve it undoes was saved.
+  const storedRef = useRef(createKeyedQueue());
+  // Orders project openings (BI-102). Every change of the open project takes the
+  // next number, and the last opened one is recorded. A switch whose queued load
+  // lands after a later change has opened its project does not open, since the
+  // queue lets a switch delayed behind a stored write finish after a newer one.
+  const openSeqRef = useRef(0);
+  const openedSeqRef = useRef(0);
+  function markOpened(): void {
+    openSeqRef.current += 1;
+    openedSeqRef.current = openSeqRef.current;
+  }
   // The load message last put on the banner and the project it was for, so the
   // next load replaces or clears only that (BI-108; see reportLoad).
   const loadMessageRef = useRef<{ project: ID; message: string } | null>(null);
@@ -541,7 +552,7 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
       // stranded in the switcher (BI-030.4). Say which project, and why.
       const unreadable = unreadableSessionReason(existing);
       const fresh = newSession(DEFAULT_SESSION_NAME);
-      const res = await persistence.saveSession(fresh);
+      const res = await storedRef.current(fresh.id, () => persistence.saveSession(fresh));
       if (cancelled) return;
       if (res.ok) {
         await persistence.setActiveSessionId(fresh.id);
@@ -583,7 +594,7 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
     sessionRef.current = next;
     setSession(next);
     void (async () => {
-      const res = await persistence.saveSession(next);
+      const res = await storedRef.current(next.id, () => persistence.saveSession(next));
       if (!res.ok) {
         setError(res.error);
         return;
@@ -678,11 +689,12 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
   function createSession(name: string): void {
     const fresh = newSession(name.trim() || DEFAULT_SESSION_NAME);
     setError(null);
+    markOpened();
     sessionRef.current = fresh;
     setSession(fresh);
     setActiveTaskId(null);
     void (async () => {
-      const res = await persistence.saveSession(fresh);
+      const res = await storedRef.current(fresh.id, () => persistence.saveSession(fresh));
       if (!res.ok) {
         setError(res.error);
         return;
@@ -695,6 +707,9 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
   }
 
   function switchSession(id: ID): void {
+    const seq = (openSeqRef.current += 1);
+    /** A later switch, create or import has opened its project. */
+    const overtaken = () => openedSeqRef.current > seq;
     const outgoing = sessionRef.current?.id ?? null;
     // Counted, not owned: of overlapping switches away from one project, any
     // can land last, and the window stays open until every one has.
@@ -720,31 +735,34 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
     };
     void (async () => {
       try {
-        const loaded = await persistence.loadSession(id);
-        if (loaded.status !== 'ok') {
-          // The index entry outlives a session the load guards reject, so this is
-          // reachable from the switcher. Explain it instead of letting the
-          // <select> snap silently back to the current project (BI-030.4).
-          const unreadable = unreadableSessionReason(loaded);
-          if (unreadable) setError(`${unreadable} The current project is still open.`);
-          return;
-        }
-        await persistence.setActiveSessionId(id);
-        reopeningRef.current = id;
-        // The banner is the previous project's; without this, a switch that runs
-        // no commit would append this project's kept failure to it (BI-105).
-        setError(null);
-        // Rollbacks saved after the load above are missing from it (BI-101).
-        const opened = withPendingRollbacks(loaded.session);
-        pendingRollbacksRef.current.delete(id);
-        if (opened === loaded.session) {
-          sessionRef.current = opened;
-          setSession(opened);
-        } else {
-          commit(opened); // persists the rollback over the stale stored copy
-        }
-        // Closed now: bannerFor keeps its failures by the open-project check.
-        endClosing();
+        // Loaded and opened as one queued step (BI-102): a write to this
+        // project's stored copy queued earlier has landed in what it loads, and
+        // one queued later finds the project open and writes there instead.
+        const opened = await storedRef.current(id, async () => {
+          const loaded = await persistence.loadSession(id);
+          if (loaded.status !== 'ok') {
+            // The index entry outlives a session the load guards reject, so this is
+            // reachable from the switcher. Explain it instead of letting the
+            // <select> snap silently back to the current project (BI-030.4).
+            const unreadable = unreadableSessionReason(loaded);
+            if (unreadable) setError(`${unreadable} The current project is still open.`);
+            return null;
+          }
+          if (overtaken()) return null;
+          await persistence.setActiveSessionId(id);
+          if (overtaken()) return null;
+          openedSeqRef.current = seq;
+          reopeningRef.current = id;
+          // The banner is the previous project's; without this, a switch that runs
+          // no commit would append this project's kept failure to it (BI-105).
+          setError(null);
+          sessionRef.current = loaded.session;
+          setSession(loaded.session);
+          // Closed now: bannerFor keeps its failures by the open-project check.
+          endClosing();
+          return loaded.session;
+        });
+        if (!opened) return;
         setActiveTaskId(opened.tasks[0]?.id ?? null);
         const adopted = await syncImagegenLink(opened);
         if (adopted) commit(adopted);
@@ -803,11 +821,12 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
     // project's, and may not even exist on the machine doing the import.
     const fresh = bindImagegenRoot(cloneSessionWithNewIds(parsed.value), null);
     setError(null);
+    markOpened();
     sessionRef.current = fresh;
     setSession(fresh);
     setActiveTaskId(fresh.tasks[0]?.id ?? null);
     void (async () => {
-      const res = await persistence.saveSession(fresh);
+      const res = await storedRef.current(fresh.id, () => persistence.saveSession(fresh));
       if (!res.ok) {
         setError(res.error);
         return;
@@ -1026,16 +1045,21 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
         commit(appendIterationTo(latest, taskId, draft));
       } else {
         // The user switched sessions mid-generate: persist the batch into the
-        // originating stored session without flipping the UI back to it.
-        const origin = await persistence.loadSession(session.id);
-        if (origin.status === 'ok') {
-          const res = await persistence.saveSession(
-            // Keeps a closed-project approve rollback this load may predate (BI-101).
-            appendIterationTo(withPendingRollbacks(origin.session), taskId, draft),
-          );
+        // originating stored session without flipping the UI back to it. Queued
+        // with that project's other stored operations (BI-102).
+        await storedRef.current(session.id, async () => {
+          // Reopened while this waited: the open copy is the one to extend.
+          const open = sessionRef.current;
+          if (open?.id === session.id) {
+            commit(appendIterationTo(open, taskId, draft));
+            return;
+          }
+          const origin = await persistence.loadSession(session.id);
+          if (origin.status !== 'ok') return;
+          const res = await persistence.saveSession(appendIterationTo(origin.session, taskId, draft));
           if (res.ok) setSessions(await persistence.listSessions());
           else setError(res.error);
-        }
+        });
       }
     } catch (e) {
       // Surface what actually failed (BI-031.2). `generateBatch` throws named
@@ -1094,18 +1118,6 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
   }
 
   /**
-   * `sess` with every rollback still pending for its project applied (BI-101).
-   * A write to a closed project's stored copy builds from a load that another
-   * such write may have overtaken, so each one re-applies them all.
-   */
-  function withPendingRollbacks(sess: Session): Session {
-    return (pendingRollbacksRef.current.get(sess.id) ?? []).reduce(
-      (s, r) => undoApprove(s, r.taskId, r.imageId, r.previous),
-      sess,
-    );
-  }
-
-  /**
    * Promotes an approved image into `approved/` and records the approve entry
    * in `selection.json`.
    *
@@ -1150,33 +1162,25 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
     };
     /**
      * Undoes the approve wherever the project is now. A closed project is
-     * rolled back in its stored copy (BI-101), and the rollback is also kept
-     * for `switchSession`, in case a reopen already read the copy before this
-     * save. `false` when the stored copy could not be read or written: the
-     * approve stands there, and the caller has to say so (BI-100).
+     * rolled back in its stored copy (BI-101), in a step queued with that
+     * project's other stored operations (BI-102): it runs after the approve's
+     * own save, and a reopen queued ahead of it leaves the project open, so it
+     * rolls back there. `false` when the stored copy could not be read or
+     * written: the approve stands there, and the caller has to say so (BI-100).
      */
     const rollbackDecision = async (): Promise<boolean> => {
       if (rollbackOpen()) return true;
-      const stored = await persistence.loadSession(session.id);
-      if (rollbackOpen()) return true; // reopened while the load was in flight
-      if (stored.status !== 'ok') return false;
-      if (undoApprove(stored.session, taskId, imageId, previous) === stored.session) return true;
-      // Recorded before the save's await, so a reopen landing in it applies it.
-      const pending = pendingRollbacksRef.current;
-      const entry = { taskId, imageId, previous };
-      pending.set(session.id, [...(pending.get(session.id) ?? []), entry]);
-      const saved = await persistence.saveSession(withPendingRollbacks(stored.session));
-      if (!saved.ok) {
-        const mine = pending.get(session.id) ?? [];
-        // Gone: a reopen took it and applied the undo to the open project.
-        if (!mine.includes(entry)) return true;
-        const left = mine.filter((r) => r !== entry);
-        if (left.length) pending.set(session.id, left);
-        else pending.delete(session.id);
-        return false;
-      }
-      setSessions(await persistence.listSessions());
-      return true;
+      return storedRef.current(session.id, async () => {
+        if (rollbackOpen()) return true; // reopened while this waited
+        const stored = await persistence.loadSession(session.id);
+        if (stored.status !== 'ok') return false;
+        const next = undoApprove(stored.session, taskId, imageId, previous);
+        if (next === stored.session) return true;
+        const saved = await persistence.saveSession(next);
+        if (!saved.ok) return false;
+        setSessions(await persistence.listSessions());
+        return true;
+      });
     };
     const stillApproved = `${keeper} is still marked approved in the project`;
 

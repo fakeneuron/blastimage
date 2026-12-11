@@ -2283,7 +2283,7 @@ describe('a switched-away write failure waits for its project (BI-100)', () => {
     expect(decision(result, taskId, imageIds[0]!)).toBe('kept');
   });
 
-  it('applies a rollback saved after a reopen had already read the stored copy', async () => {
+  it('rolls back in the reopened project when the reopen had already read the stored copy (BI-102)', async () => {
     const fake = pinningImagegen({ 1: roundBatch(1, ['hero-001.jpg']) });
     const { result, betaId, alphaId, taskId, imageIds } = await twoProjects(fake);
     const release = fake.hold('approvedConflict');
@@ -2300,17 +2300,147 @@ describe('a switched-away write failure waits for its project (BI-100)', () => {
       return setActive(id);
     });
     await act(async () => result.current.switchSession(alphaId));
-    // ...while the failed promote rolls the stored copy back.
+    // ...so the failed promote's rollback waits behind it, saving nothing yet.
     await act(async () => release());
-    await waitFor(() => expect(storedDecision(alphaId, taskId, imageIds[0]!)).toBe('undecided'));
+    await waitFor(() => expect(fake.writes.map((w) => w.op)).toContain('promoteApproved'));
+    expect(storedDecision(alphaId, taskId, imageIds[0]!)).toBe('approved');
     expect(result.current.session!.id).toBe(betaId);
     await act(async () => releaseActive());
 
     await waitFor(() => expect(result.current.session!.id).toBe(alphaId));
-    expect(decision(result, taskId, imageIds[0]!)).toBe('undecided');
+    await waitFor(() => expect(decision(result, taskId, imageIds[0]!)).toBe('undecided'));
     await waitFor(() => expect(result.current.error).toMatch(/promoteApproved failed/));
-    // The stale copy it read was not saved back over the rollback.
-    expect(storedDecision(alphaId, taskId, imageIds[0]!)).toBe('undecided');
+    // The rollback reached storage through the open project's commit.
+    await waitFor(() => expect(storedDecision(alphaId, taskId, imageIds[0]!)).toBe('undecided'));
+  });
+
+  it('keeps both a closed-project rollback and a switched-away batch whose loads overlap (BI-102)', async () => {
+    const fake = pinningImagegen({ 1: roundBatch(1, ['hero-001.jpg']) });
+    const { result, betaId, alphaId, taskId, imageIds } = await twoProjects(fake);
+    const provider = installDeferredProvider();
+    let generation!: Promise<void>;
+    act(() => {
+      generation = result.current.generate(taskId, { prompt: 'a hero image' });
+    });
+    const releaseConflict = fake.hold('approvedConflict');
+    fake.fail('promoteApproved');
+    await act(async () => result.current.setImageDecision(taskId, imageIds[0]!, 'approved'));
+    await switchTo(result, fake.live, betaId, BETA);
+
+    // Every load of Alpha's stored copy waits until both writers have started.
+    const load = persistence.loadSession.bind(persistence);
+    let releaseLoads!: () => void;
+    const loadsHeld = new Promise<void>((r) => (releaseLoads = r));
+    vi.spyOn(persistence, 'loadSession').mockImplementation(async (id) => {
+      if (id === alphaId) await loadsHeld;
+      return load(id);
+    });
+    await act(async () => releaseConflict());
+    await waitFor(() => expect(fake.writes.map((w) => w.op)).toContain('promoteApproved'));
+    provider.release();
+    await act(async () => releaseLoads());
+    await act(async () => {
+      await generation;
+    });
+
+    await waitFor(() => expect(storedDecision(alphaId, taskId, imageIds[0]!)).toBe('undecided'));
+    const stored = loadSession(alphaId);
+    if (stored.status !== 'ok') throw new Error('Alpha not stored');
+    expect(stored.session.tasks.find((t) => t.id === taskId)!.iterations).toHaveLength(2);
+  });
+
+  it('shows a switched-away batch in a reopen that loaded first, and keeps it (BI-102)', async () => {
+    const fake = pinningImagegen({ 1: roundBatch(1, ['hero-001.jpg']) });
+    const { result, betaId, alphaId, taskId } = await twoProjects(fake);
+    const provider = installDeferredProvider();
+    let generation!: Promise<void>;
+    act(() => {
+      generation = result.current.generate(taskId, { prompt: 'a hero image' });
+    });
+    await switchTo(result, fake.live, betaId, BETA);
+
+    // The reopen loads Alpha, then waits before opening it...
+    const setActive = persistence.setActiveSessionId.bind(persistence);
+    let releaseActive!: () => void;
+    const held = new Promise<void>((r) => (releaseActive = r));
+    vi.spyOn(persistence, 'setActiveSessionId').mockImplementationOnce(async (id) => {
+      await held;
+      return setActive(id);
+    });
+    await act(async () => result.current.switchSession(alphaId));
+    // ...while the batch lands, so it waits behind the reopen.
+    provider.release();
+    await act(async () => releaseActive());
+    await act(async () => {
+      await generation;
+    });
+
+    await waitFor(() => expect(result.current.session!.id).toBe(alphaId));
+    const iterations = () => result.current.session!.tasks.find((t) => t.id === taskId)!.iterations;
+    expect(iterations()).toHaveLength(2);
+    // The reopened project's next commit does not erase it.
+    await act(async () => result.current.renameSession('Alpha renamed'));
+    await waitFor(() => {
+      const stored = loadSession(alphaId);
+      if (stored.status !== 'ok') throw new Error('Alpha not stored');
+      expect(stored.session.name).toBe('Alpha renamed');
+      expect(stored.session.tasks.find((t) => t.id === taskId)!.iterations).toHaveLength(2);
+    });
+  });
+
+  it.each([
+    ['a later switch', 'switch'],
+    ['a new project', 'create'],
+  ] as const)('does not open a delayed switch over %s that opened first (BI-102)', async (_label, later) => {
+    const fake = pinningImagegen({ 1: roundBatch(1, ['hero-001.jpg']) });
+    const { result, betaId, alphaId } = await twoProjects(fake);
+
+    // Beta's load is held, as a queued write to its stored copy would hold it.
+    const load = persistence.loadSession.bind(persistence);
+    let releaseLoad!: () => void;
+    const loadHeld = new Promise<void>((r) => (releaseLoad = r));
+    vi.spyOn(persistence, 'loadSession').mockImplementation(async (id) => {
+      if (id === betaId) await loadHeld;
+      return load(id);
+    });
+    await act(async () => result.current.switchSession(betaId));
+    if (later === 'switch') await act(async () => result.current.switchSession(alphaId));
+    else await act(async () => result.current.createSession('Gamma'));
+    const opened = result.current.session!.id;
+    expect(opened).not.toBe(betaId);
+
+    await act(async () => releaseLoad());
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+
+    expect(result.current.session!.id).toBe(opened);
+    if (later === 'switch') expect(opened).toBe(alphaId);
+    else expect(result.current.session!.name).toBe('Gamma');
+  });
+
+  it('undoes an approve whose own save lands after the closed-project rollback starts (BI-102)', async () => {
+    stubConfirm(false);
+    const fake = pinningImagegen({ 1: roundBatch(1, ['hero-001.jpg']) });
+    const { result, betaId, alphaId, taskId, imageIds } = await twoProjects(fake);
+    fake.conflicts.push('hero-001.jpg');
+    const releaseConflict = fake.hold('approvedConflict');
+
+    // The approve's own save is slow.
+    const save = persistence.saveSession.bind(persistence);
+    let releaseSave!: () => void;
+    const saveHeld = new Promise<void>((r) => (releaseSave = r));
+    vi.spyOn(persistence, 'saveSession').mockImplementationOnce(async (s) => {
+      await saveHeld;
+      return save(s);
+    });
+    await act(async () => result.current.setImageDecision(taskId, imageIds[0]!, 'approved'));
+    await switchTo(result, fake.live, betaId, BETA);
+
+    // The overwrite is cancelled while that save is still in flight.
+    await act(async () => releaseConflict());
+    await act(async () => releaseSave());
+
+    await waitFor(() => expect(storedDecision(alphaId, taskId, imageIds[0]!)).toBe('undecided'));
+    expect(result.current.error).toBe(null);
   });
 
   it('says the approve still stands when the stored rollback cannot be saved', async () => {
