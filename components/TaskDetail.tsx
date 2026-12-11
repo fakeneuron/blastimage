@@ -22,6 +22,8 @@ import ReviewGrid from '@/components/ReviewGrid';
 interface TaskDetailProps {
   task: PromptTask | null;
   library: RefImage[];
+  /** The open project's id; scopes a reference upload to it (BI-099). */
+  sessionId: ID;
   /** True while this task's batch is generating (disables the button, shows skeletons). */
   generating: boolean;
   /**
@@ -33,7 +35,7 @@ interface TaskDetailProps {
   /** Returns whether the rename was applied — `false` when the user declined the slug-break warning (BI-030.3). */
   onRenameTask: (id: ID, name: string) => boolean;
   onSetPrompt: (id: ID, basePrompt: string) => void;
-  onAddRefImage: (ref: RefImage) => void;
+  onAddRefImage: (ref: RefImage, sessionId: ID) => boolean;
   onRemoveRefImage: (refId: ID) => void;
   onToggleRef: (taskId: ID, refId: ID) => void;
   onGenerate: (taskId: ID, opts?: { prompt?: string; primaryRefImageId?: ID }) => void;
@@ -48,6 +50,7 @@ interface TaskDetailProps {
 export default function TaskDetail({
   task,
   library,
+  sessionId,
   generating,
   generationAvailable,
   onRenameTask,
@@ -141,6 +144,7 @@ export default function TaskDetail({
       <ReferenceLibrary
         task={task}
         library={library}
+        sessionId={sessionId}
         onAddRefImage={onAddRefImage}
         onRemoveRefImage={onRemoveRefImage}
         onToggleRef={onToggleRef}

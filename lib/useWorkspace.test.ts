@@ -2368,13 +2368,45 @@ describe('captured mutators build on the latest session (BI-094)', () => {
     // ReferenceLibrary's ingest loop holds the callback from the render the
     // drop happened in, and calls it once per file.
     const addRefImage = result.current.addRefImage;
+    const sessionId = result.current.session!.id;
     await act(async () => {
-      addRefImage(newRefImage('a.png', 'data:image/png;base64,a', 'image/png', 1, 1));
-      addRefImage(newRefImage('b.png', 'data:image/png;base64,b', 'image/png', 1, 1));
+      addRefImage(newRefImage('a.png', 'data:image/png;base64,a', 'image/png', 1, 1), sessionId);
+      addRefImage(newRefImage('b.png', 'data:image/png;base64,b', 'image/png', 1, 1), sessionId);
     });
 
     // pre-fix: ['b.png'] — the second add rebuilt from the pre-first-add session
     expect(result.current.session!.refLibrary.map((r) => r.name)).toEqual(['a.png', 'b.png']);
+  });
+
+  it('refuses a ref for a project that is no longer open (BI-099)', async () => {
+    const { result } = renderHook(() => useWorkspace());
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    const alphaId = result.current.session!.id;
+
+    // The upload started in Alpha; its first file lands there.
+    const addRefImage = result.current.addRefImage;
+    let added: boolean | undefined;
+    await act(async () => {
+      added = addRefImage(newRefImage('a.png', 'data:image/png;base64,a', 'image/png', 1, 1), alphaId);
+    });
+    expect(added).toBe(true);
+
+    // The user opens Beta before the second file has decoded.
+    await act(async () => result.current.createSession('Beta'));
+    const betaId = result.current.session!.id;
+    expect(betaId).not.toBe(alphaId);
+    await act(async () => {
+      added = addRefImage(newRefImage('b.png', 'data:image/png;base64,b', 'image/png', 1, 1), alphaId);
+    });
+
+    // pre-fix: Beta's library read ['b.png']
+    expect(added).toBe(false);
+    expect(result.current.session!.refLibrary).toEqual([]);
+
+    // Alpha keeps only the file that finished before the switch.
+    await act(async () => result.current.switchSession(alphaId));
+    await waitFor(() => expect(result.current.session!.id).toBe(alphaId));
+    expect(result.current.session!.refLibrary.map((r) => r.name)).toEqual(['a.png']);
   });
 
   it('keeps every task when several are added through one captured addTask', async () => {

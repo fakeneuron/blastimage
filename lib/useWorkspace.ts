@@ -328,7 +328,12 @@ export interface UseWorkspace {
     feedback: { text: string; useAsReference: boolean },
     action: 'save' | 'keep' | 'approve',
   ) => void;
-  addRefImage: (ref: RefImage) => void;
+  /**
+   * Adds `ref` to project `sessionId`'s library. Refuses (returns `false`) when
+   * that project is no longer open, so a multi-file upload that outlives a
+   * project switch never lands in the newly opened project (BI-099).
+   */
+  addRefImage: (ref: RefImage, sessionId: ID) => boolean;
   removeRefImage: (refId: ID) => void;
   toggleTaskRef: (taskId: ID, refId: ID) => void;
   dismissError: () => void;
@@ -1256,10 +1261,11 @@ export function useWorkspace(imagegen: ImagegenApi = NOOP_IMAGEGEN): UseWorkspac
     }
   }
 
-  function addRefImage(ref: RefImage): void {
+  function addRefImage(ref: RefImage, sessionId: ID): boolean {
     const session = sessionRef.current;
-    if (!session) return;
+    if (session?.id !== sessionId) return false;
     commit(addRefImageTo(session, ref));
+    return true;
   }
 
   function removeRefImage(refId: ID): void {

@@ -92,7 +92,7 @@ interface RenderOptions {
 
 function makeSpies() {
   return {
-    onAddRefImage: vi.fn(),
+    onAddRefImage: vi.fn<(ref: RefImage, sessionId: string) => boolean>(() => true),
     onRemoveRefImage: vi.fn(),
     onToggleRef: vi.fn(),
   };
@@ -104,6 +104,7 @@ function renderLibrary({ task = makeTask(), library = [] }: RenderOptions = {}) 
     <ReferenceLibrary
       task={task}
       library={library}
+      sessionId="s1"
       onAddRefImage={spies.onAddRefImage}
       onRemoveRefImage={spies.onRemoveRefImage}
       onToggleRef={spies.onToggleRef}
@@ -155,6 +156,7 @@ describe('ReferenceLibrary — ingest (BI-004)', () => {
         width: DECODED_WIDTH,
         height: DECODED_HEIGHT,
       }),
+      's1',
     );
   });
 
@@ -194,8 +196,28 @@ describe('ReferenceLibrary — ingest (BI-004)', () => {
     await flush();
 
     expect(onAddRefImage).toHaveBeenCalledTimes(1);
-    expect(onAddRefImage).toHaveBeenCalledWith(expect.objectContaining({ name: 'brand.png' }));
+    expect(onAddRefImage).toHaveBeenCalledWith(expect.objectContaining({ name: 'brand.png' }), 's1');
     expect(screen.getByText('Skipped: notes.txt (not an image)')).toBeTruthy();
+  });
+
+  it('stops the upload silently once an add is refused by a project switch (BI-099)', async () => {
+    stubDecoders();
+    const { onAddRefImage, container } = renderLibrary();
+    onAddRefImage.mockReturnValueOnce(true).mockReturnValue(false);
+    const files = [
+      new File(['x'], 'one.png', { type: 'image/png' }),
+      new File(['x'], 'two.png', { type: 'image/png' }),
+      new File(['x'], 'three.png', { type: 'image/png' }),
+      new File(['x'], 'notes.txt', { type: 'text/plain' }),
+    ];
+
+    fireEvent.change(fileInput(container), { target: { files } });
+    await flush();
+    await flush();
+
+    // one.png lands, two.png is refused, and nothing after it is read or reported.
+    expect(onAddRefImage.mock.calls.map(([ref]) => ref.name)).toEqual(['one.png', 'two.png']);
+    expect(screen.queryByText(/Skipped:/)).toBeNull();
   });
 });
 

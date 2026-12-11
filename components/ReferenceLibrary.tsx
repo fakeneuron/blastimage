@@ -21,7 +21,10 @@ const MAX_REF_BYTES = 2 * 1024 * 1024;
 interface ReferenceLibraryProps {
   task: PromptTask;
   library: RefImage[];
-  onAddRefImage: (ref: RefImage) => void;
+  /** The open project; an upload adds only to the project it started in (BI-099). */
+  sessionId: ID;
+  /** Returns `false` when `sessionId` is no longer the open project. */
+  onAddRefImage: (ref: RefImage, sessionId: ID) => boolean;
   onRemoveRefImage: (refId: ID) => void;
   onToggleRef: (taskId: ID, refId: ID) => void;
 }
@@ -49,6 +52,7 @@ function readDimensions(dataUrl: string): Promise<{ width?: number; height?: num
 export default function ReferenceLibrary({
   task,
   library,
+  sessionId,
   onAddRefImage,
   onRemoveRefImage,
   onToggleRef,
@@ -61,6 +65,9 @@ export default function ReferenceLibrary({
   const atCap = selectedCount >= MAX_ACTIVE_REFS;
 
   async function ingest(files: FileList | File[]) {
+    // Held for the whole loop: a project switch between files refuses the rest
+    // (BI-099), and the upload stops without a warning.
+    const target = sessionId;
     const rejected: string[] = [];
     for (const file of Array.from(files)) {
       if (!file.type.startsWith('image/')) {
@@ -73,7 +80,7 @@ export default function ReferenceLibrary({
       }
       const dataUrl = await readDataUrl(file);
       const { width, height } = await readDimensions(dataUrl);
-      onAddRefImage(newRefImage(file.name, dataUrl, file.type, width, height));
+      if (!onAddRefImage(newRefImage(file.name, dataUrl, file.type, width, height), target)) return;
     }
     setWarning(rejected.length ? `Skipped: ${rejected.join(', ')}` : null);
   }

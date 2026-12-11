@@ -210,6 +210,7 @@ function WorkspaceInner() {
           <TaskDetail
             task={ws.activeTask}
             library={ws.session.refLibrary}
+            sessionId={ws.session.id}
             generating={ws.activeTaskId !== null && ws.generatingTaskIds.includes(ws.activeTaskId)}
             generationAvailable={ws.generationAvailable}
             currentRound={ws.currentRound}

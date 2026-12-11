@@ -102,7 +102,7 @@ function makeSpies() {
   return {
     onRenameTask: vi.fn(() => true),
     onSetPrompt: vi.fn(),
-    onAddRefImage: vi.fn(),
+    onAddRefImage: vi.fn(() => true),
     onRemoveRefImage: vi.fn(),
     onToggleRef: vi.fn(),
     onGenerate: vi.fn(),
@@ -135,6 +135,7 @@ function markup({
       <TaskDetail
         task={task}
         library={library}
+        sessionId="s1"
         generating={generating}
         generationAvailable={generationAvailable}
         currentRound={currentRound}
